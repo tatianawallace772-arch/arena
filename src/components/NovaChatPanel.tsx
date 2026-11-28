@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
+  Cpu,
   EyeOff,
   FolderTree,
   KeyRound,
@@ -30,10 +31,12 @@ import {
 import {
   CURATED_OPENROUTER_MODELS,
   fetchLiveInceptionModels,
+  fetchLiveNvidiaModels,
   fetchLiveOpenRouterModels,
   formatContextLength,
   getAiBackendForModel,
   mergeCuratedWithLiveModels,
+  stripNvidiaPrefix,
 } from '../lib/openrouter';
 import type {
   ChatMessage,
@@ -42,6 +45,7 @@ import type {
   InceptionReasoningEffort,
   InceptionStatusData,
   NovaPose,
+  NvidiaStatusData,
   OpenRouterModelOption,
 } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -58,6 +62,7 @@ interface NovaChatPanelProps {
   settings: IdeSettings;
   serverHasOpenRouterKey: boolean;
   inceptionStatus: InceptionStatusData | null;
+  nvidiaStatus: NvidiaStatusData | null;
   activeFilePath: string | null;
   hasSelection: boolean;
   onSelectSession: (id: string) => void;
@@ -70,7 +75,7 @@ interface NovaChatPanelProps {
     attachments: { activeFile: boolean; selection: boolean; terminal: boolean; tree: boolean }
   ) => void;
   onStopGeneration: () => void;
-  onOpenSettings: (tab: 'inception' | 'openrouter' | 'fish' | 'editor' | 'workspace') => void;
+  onOpenSettings: (tab: 'inception' | 'nvidia' | 'openrouter' | 'fish' | 'editor' | 'workspace') => void;
   onSpeakText: (text: string) => void;
   onStopSpeech: () => void;
   onInsertCode: (code: string) => void;
@@ -81,6 +86,7 @@ interface NovaChatPanelProps {
 type ModelFilterTab =
   | 'all'
   | 'inception'
+  | 'nvidia'
   | 'stealth'
   | 'recursive'
   | 'frontier'
@@ -92,6 +98,7 @@ type ModelFilterTab =
 const MODEL_FILTER_TABS: Array<{ id: ModelFilterTab; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'inception', label: 'Inception' },
+  { id: 'nvidia', label: 'NVIDIA NIM' },
   { id: 'stealth', label: 'Stealth' },
   { id: 'recursive', label: 'Recursive' },
   { id: 'frontier', label: 'Frontier' },
@@ -130,6 +137,7 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
   settings,
   serverHasOpenRouterKey,
   inceptionStatus,
+  nvidiaStatus,
   activeFilePath,
   hasSelection,
   onSelectSession,
@@ -191,15 +199,17 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
   const loadLiveModels = useCallback(async () => {
     setLoadingModels(true);
     try {
-      const [orRes, incRes] = await Promise.allSettled([
+      const [orRes, incRes, nvRes] = await Promise.allSettled([
         fetchLiveOpenRouterModels(settings.openRouterKey, settings.openRouterBaseUrl),
         fetchLiveInceptionModels(settings.inceptionKey, settings.inceptionBaseUrl),
+        fetchLiveNvidiaModels(settings.nvidiaApiKey, settings.nvidiaBaseUrl),
       ]);
       const liveOr = orRes.status === 'fulfilled' ? orRes.value : [];
       const liveInc = incRes.status === 'fulfilled' ? incRes.value : [];
-      if (liveOr.length > 0 || liveInc.length > 0) {
-        setAllModels(mergeCuratedWithLiveModels(liveOr, liveInc));
-        setLiveSyncedCount(liveOr.length + liveInc.length);
+      const liveNv = nvRes.status === 'fulfilled' ? nvRes.value : [];
+      if (liveOr.length > 0 || liveInc.length > 0 || liveNv.length > 0) {
+        setAllModels(mergeCuratedWithLiveModels(liveOr, liveInc, liveNv));
+        setLiveSyncedCount(liveOr.length + liveInc.length + liveNv.length);
       }
     } catch {
       // Keep curated late-2026 catalog if offline/blocked
@@ -211,9 +221,11 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
     settings.openRouterBaseUrl,
     settings.inceptionKey,
     settings.inceptionBaseUrl,
+    settings.nvidiaApiKey,
+    settings.nvidiaBaseUrl,
   ]);
 
-  // Silently sync live OpenRouter + Inception Labs catalogs on mount
+  // Silently sync live OpenRouter + Inception Labs + NVIDIA NIM catalogs on mount
   useEffect(() => {
     void loadLiveModels();
   }, [loadLiveModels]);
@@ -229,6 +241,8 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
 
     if (modelFilter === 'inception') {
       list = allModels.filter((m) => m.isInception || m.apiBackend === 'inception' || m.category === 'inception');
+    } else if (modelFilter === 'nvidia') {
+      list = allModels.filter((m) => m.isNvidia || m.apiBackend === 'nvidia' || m.category === 'nvidia');
     } else if (modelFilter === 'stealth') {
       list = allModels.filter((m) => m.isStealth || m.category === 'stealth');
     } else if (modelFilter === 'recursive') {
@@ -236,7 +250,7 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
     } else if (modelFilter === 'frontier') {
       list = allModels.filter((m) => m.category === 'frontier');
     } else if (modelFilter === 'coding') {
-      list = allModels.filter((m) => m.category === 'coding' || m.isRecursive || m.isInception);
+      list = allModels.filter((m) => m.category === 'coding' || m.isRecursive || m.isInception || m.isNvidia);
     } else if (modelFilter === 'free') {
       list = allModels.filter((m) => m.free);
     } else if (modelFilter === 'router') {
@@ -246,7 +260,9 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
         .filter((m) => (m.created || 0) > 0 || m.isLiveDiscovered)
         .sort((a, b) => (b.created || 0) - (a.created || 0));
       if (list.length === 0) {
-        list = allModels.filter((m) => m.tag?.includes('NOV') || m.isInception || m.isRecursive || m.isStealth);
+        list = allModels.filter(
+          (m) => m.tag?.includes('NOV') || m.isInception || m.isNvidia || m.isRecursive || m.isStealth
+        );
       }
     }
 
@@ -332,6 +348,7 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
 
   const getTagClass = (m: OpenRouterModelOption) => {
     if (m.isInception || m.apiBackend === 'inception') return 'model-tag inception';
+    if (m.isNvidia || m.apiBackend === 'nvidia') return 'model-tag nvidia';
     if (m.isStealth && m.isLiveDiscovered) return 'model-tag stealth-live';
     if (m.isStealth) return 'model-tag stealth';
     if (m.isRecursive) return 'model-tag recursive';
@@ -342,8 +359,11 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
 
   const activeBackend = getAiBackendForModel(settings.selectedModel, allModels);
   const isInceptionActive = activeBackend === 'inception';
+  const isNvidiaActive = activeBackend === 'nvidia';
   const hasActiveBackendKey = isInceptionActive
     ? Boolean(settings.inceptionKey.trim() || inceptionStatus?.configured)
+    : isNvidiaActive
+    ? Boolean(settings.nvidiaApiKey.trim() || nvidiaStatus?.configured)
     : Boolean(settings.openRouterKey.trim() || serverHasOpenRouterKey);
 
   const renderMessage = (msg: ChatMessage) => {
@@ -514,15 +534,19 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
           </div>
         </div>
 
-        {/* Unified Inception Labs + OpenRouter Model Picker */}
+        {/* Unified Inception Labs + NVIDIA NIM + OpenRouter Model Picker */}
         <div className="model-picker-wrap" ref={modelPickerRef}>
           <button
             className="model-picker-trigger"
             onClick={() => setModelMenuOpen((v) => !v)}
-            title={`Selected AI model (${isInceptionActive ? 'Inception Labs' : 'OpenRouter'}): ${settings.selectedModel}`}
+            title={`Selected AI model (${
+              isInceptionActive ? 'Inception Labs' : isNvidiaActive ? 'NVIDIA NIM' : 'OpenRouter'
+            }): ${stripNvidiaPrefix(settings.selectedModel)}`}
           >
             {isInceptionActive ? (
               <Zap size={13} className="inception-ico" />
+            ) : isNvidiaActive ? (
+              <Cpu size={13} className="nvidia-ico" />
             ) : currentModelInfo.isStealth ? (
               <EyeOff size={13} className="stealth-ico" />
             ) : currentModelInfo.isRecursive ? (
@@ -544,8 +568,16 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
           </button>
           <button
             className="icon-btn"
-            onClick={() => onOpenSettings(isInceptionActive ? 'inception' : 'openrouter')}
-            title={isInceptionActive ? 'Inception Labs API & Reasoning Settings' : 'OpenRouter API Key & Model Settings'}
+            onClick={() =>
+              onOpenSettings(isInceptionActive ? 'inception' : isNvidiaActive ? 'nvidia' : 'openrouter')
+            }
+            title={
+              isInceptionActive
+                ? 'Inception Labs API & Reasoning Settings'
+                : isNvidiaActive
+                ? 'NVIDIA NIM API & Auto Base URL Settings'
+                : 'OpenRouter API Key & Model Settings'
+            }
           >
             <Settings2 size={14} />
           </button>
@@ -621,15 +653,22 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
               <div className="model-filter-row">
                 <span className="model-catalog-meta">
                   {liveSyncedCount
-                    ? `Live synced: ${liveSyncedCount} models (Inception + OpenRouter)`
+                    ? `Live synced: ${liveSyncedCount} models (Inception + NIM + OpenRouter)`
                     : `Curated Nov 2026 catalog (${CURATED_OPENROUTER_MODELS.length} models)`}
                 </span>
-                {(modelSearch.trim().includes('/') || modelSearch.trim().toLowerCase().startsWith('mercury')) && (
+                {(modelSearch.trim().includes('/') ||
+                  modelSearch.trim().toLowerCase().startsWith('mercury') ||
+                  modelSearch.trim().toLowerCase().startsWith('nim:')) && (
                   <button
                     type="button"
                     className="mini-action-btn"
                     onClick={() => {
-                      onUpdateSettings({ selectedModel: modelSearch.trim() });
+                      const raw = modelSearch.trim();
+                      const chosen =
+                        modelFilter === 'nvidia' && !raw.toLowerCase().startsWith('nim:')
+                          ? `nim:${raw}`
+                          : raw;
+                      onUpdateSettings({ selectedModel: chosen });
                       setModelMenuOpen(false);
                     }}
                   >
@@ -662,7 +701,7 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
                         </div>
                         {m.description && <div className="model-opt-desc">{m.description}</div>}
                         <div className="model-opt-foot">
-                          <span className="model-opt-id">{m.id}</span>
+                          <span className="model-opt-id">{stripNvidiaPrefix(m.id)}</span>
                           <span className="model-opt-specs">
                             {ctxLabel && <span>{ctxLabel}</span>}
                             {m.pricingLabel && <span className={m.free ? 'spec-free' : ''}>{m.pricingLabel}</span>}
@@ -703,16 +742,26 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
         <div className="or-key-banner">
           <KeyRound size={14} />
           <div className="or-key-banner-text">
-            <strong>{isInceptionActive ? 'Connect Inception Labs API' : 'Connect OpenRouter API'}</strong>
+            <strong>
+              {isInceptionActive
+                ? 'Connect Inception Labs API'
+                : isNvidiaActive
+                ? 'Connect NVIDIA NIM API'
+                : 'Connect OpenRouter API'}
+            </strong>
             <span>
               {isInceptionActive
                 ? 'Add your Inception API key for 1,068 tok/s Mercury 3 diffusion models.'
+                : isNvidiaActive
+                ? 'Add your NVIDIA NIM key (nvapi-...) with auto base URL integrate.api.nvidia.com/v1.'
                 : 'Add your OpenRouter key for Claude 5.5/Fable 5.2, GPT-6.2, Gemini 4, Recursive & Stealth models.'}
             </span>
           </div>
           <button
             className="mini-action-btn"
-            onClick={() => onOpenSettings(isInceptionActive ? 'inception' : 'openrouter')}
+            onClick={() =>
+              onOpenSettings(isInceptionActive ? 'inception' : isNvidiaActive ? 'nvidia' : 'openrouter')
+            }
           >
             Add Key
           </button>

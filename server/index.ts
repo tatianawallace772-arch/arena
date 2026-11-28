@@ -11,8 +11,10 @@ import {
   DEFAULT_FISH_VOICE_ID,
   DEFAULT_INCEPTION_BASE_URL,
   DEFAULT_INCEPTION_MODEL,
+  DEFAULT_NVIDIA_MODEL,
   getRootForMode,
   REPO_ROOT,
+  resolveNvidiaBaseUrl,
   WORKSPACE_SANDBOX,
 } from './app.js';
 
@@ -129,6 +131,10 @@ server.listen(PORT, HOST, () => {
   );
   console.log(
     `  • Inception Labs    : ${process.env.INCEPTION_API_KEY ? 'CONFIGURED' : 'NOT SET'} (${DEFAULT_INCEPTION_BASE_URL}, model ${DEFAULT_INCEPTION_MODEL})`
+  );
+  const nimResolved = resolveNvidiaBaseUrl();
+  console.log(
+    `  • NVIDIA NIM        : ${process.env.NVIDIA_NIM_API_KEY || process.env.NVIDIA_API_KEY ? 'CONFIGURED' : 'NOT SET'} (${nimResolved.mode} → ${nimResolved.baseUrl}, model ${DEFAULT_NVIDIA_MODEL})`
   );
   console.log(`  • Linux PTY Bridge  : ${PTY_BRIDGE_PATH}`);
 });

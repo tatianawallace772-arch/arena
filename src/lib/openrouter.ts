@@ -8,8 +8,17 @@ import type {
 } from '../types';
 
 export const DEFAULT_INCEPTION_MODEL = 'mercury-3';
+export const DEFAULT_NVIDIA_MODEL = 'nim:nvidia/nemotron-3-super-120b-a12b';
+export const NVIDIA_CLOUD_BASE_URL = 'https://integrate.api.nvidia.com/v1';
 export const DEFAULT_OPENROUTER_MODEL = 'anthropic/claude-sonnet-5.5';
 export const DEFAULT_AI_MODEL = DEFAULT_INCEPTION_MODEL;
+
+export function resolveNvidiaBaseUrl(raw?: string): string {
+  const input = (raw || 'auto').trim();
+  if (!input || input.toLowerCase() === 'auto') return NVIDIA_CLOUD_BASE_URL;
+  const trimmed = input.replace(/\/+$/, '');
+  return /\/v\d+$/i.test(trimmed) ? trimmed : `${trimmed}/v1`;
+}
 
 /** Automatically migrates saved settings from older pre-late-2026 default IDs */
 export const LEGACY_MODEL_MIGRATION: Record<string, string> = {
@@ -69,9 +78,123 @@ export const INCEPTION_CURATED_MODELS: OpenRouterModelOption[] = [
   },
 ];
 
+export const NVIDIA_CURATED_MODELS: OpenRouterModelOption[] = [
+  {
+    id: 'nim:nvidia/nemotron-3-super-120b-a12b',
+    name: 'Nemotron 3 Super 120B (NIM)',
+    provider: 'NVIDIA NIM',
+    apiBackend: 'nvidia',
+    category: 'nvidia',
+    tag: 'NIM • 1M CTX',
+    description: 'Hybrid Mamba-Transformer MoE (12B active) · Agentic coding & reasoning via NVIDIA NIM',
+    pricingLabel: 'NVIDIA NIM',
+    contextLength: 1000000,
+    isNvidia: true,
+  },
+  {
+    id: 'nim:nvidia/nemotron-3-ultra-550b-a55b',
+    name: 'Nemotron 3 Ultra 550B (NIM)',
+    provider: 'NVIDIA NIM',
+    apiBackend: 'nvidia',
+    category: 'nvidia',
+    tag: 'NIM • ULTRA',
+    description: 'Flagship 550B LatentMoE (55B active) frontier reasoning & architecture model on NIM',
+    pricingLabel: 'NVIDIA NIM',
+    contextLength: 1000000,
+    isNvidia: true,
+  },
+  {
+    id: 'nim:deepseek-ai/deepseek-v4-pro',
+    name: 'DeepSeek V4 Pro (NIM)',
+    provider: 'NVIDIA NIM',
+    apiBackend: 'nvidia',
+    category: 'nvidia',
+    tag: 'NIM • CODE',
+    description: '1M-context DeepSeek V4 Pro hosted on NVIDIA NIM accelerated inference stack',
+    pricingLabel: 'NVIDIA NIM',
+    contextLength: 1000000,
+    isNvidia: true,
+  },
+  {
+    id: 'nim:deepseek-ai/deepseek-v4-flash',
+    name: 'DeepSeek V4 Flash (NIM)',
+    provider: 'NVIDIA NIM',
+    apiBackend: 'nvidia',
+    category: 'nvidia',
+    tag: 'NIM • FAST',
+    description: 'High-speed 1M-context DeepSeek V4 Flash hosted on NVIDIA NIM',
+    pricingLabel: 'NVIDIA NIM',
+    contextLength: 1000000,
+    isNvidia: true,
+  },
+  {
+    id: 'nim:qwen/qwen3-coder-480b-a35b-instruct',
+    name: 'Qwen3 Coder 480B (NIM)',
+    provider: 'NVIDIA NIM',
+    apiBackend: 'nvidia',
+    category: 'nvidia',
+    tag: 'NIM • CODER',
+    description: '480B/35B active MoE coding specialist hosted on NVIDIA NIM',
+    pricingLabel: 'NVIDIA NIM',
+    contextLength: 262144,
+    isNvidia: true,
+  },
+  {
+    id: 'nim:qwen/qwen3.5-397b-a17b',
+    name: 'Qwen 3.5 397B A17B (NIM)',
+    provider: 'NVIDIA NIM',
+    apiBackend: 'nvidia',
+    category: 'nvidia',
+    tag: 'NIM • MOE',
+    description: '397B sparse MoE general & coding model on NVIDIA NIM',
+    pricingLabel: 'NVIDIA NIM',
+    contextLength: 262144,
+    isNvidia: true,
+  },
+  {
+    id: 'nim:moonshotai/kimi-k2-instruct',
+    name: 'Kimi K2 Instruct (NIM)',
+    provider: 'NVIDIA NIM',
+    apiBackend: 'nvidia',
+    category: 'nvidia',
+    tag: 'NIM • AGENT',
+    description: 'Agentic tool-use & long-context coding model hosted on NVIDIA NIM',
+    pricingLabel: 'NVIDIA NIM',
+    contextLength: 131072,
+    isNvidia: true,
+  },
+  {
+    id: 'nim:mistralai/mistral-large-3-675b-instruct-2512',
+    name: 'Mistral Large 3 675B (NIM)',
+    provider: 'NVIDIA NIM',
+    apiBackend: 'nvidia',
+    category: 'nvidia',
+    tag: 'NIM • LARGE',
+    description: '675B flagship Mistral model running on NVIDIA NIM',
+    pricingLabel: 'NVIDIA NIM',
+    contextLength: 262144,
+    isNvidia: true,
+  },
+  {
+    id: 'nim:nvidia/llama-3.3-nemotron-super-49b-v1',
+    name: 'Llama 3.3 Nemotron Super 49B (NIM)',
+    provider: 'NVIDIA NIM',
+    apiBackend: 'nvidia',
+    category: 'nvidia',
+    tag: 'NIM • REASON',
+    description: 'High-efficiency NVIDIA Nemotron Super 49B reasoning & tool-calling model',
+    pricingLabel: 'NVIDIA NIM',
+    contextLength: 131072,
+    isNvidia: true,
+  },
+];
+
 export const CURATED_OPENROUTER_MODELS: OpenRouterModelOption[] = [
   // ── INCEPTION LABS (DIRECT API: api.inceptionlabs.ai/v1) ───────────────────
   ...INCEPTION_CURATED_MODELS,
+
+  // ── NVIDIA NIM (AUTO BASE URL: integrate.api.nvidia.com/v1) ────────────────
+  ...NVIDIA_CURATED_MODELS,
 
   // ── RECURSIVE MODELS ───────────────────────────────────────────────────────
   {
@@ -533,11 +656,20 @@ export function isStealthModelId(id: string, name = ''): boolean {
 
 export function isInceptionModelId(id: string): boolean {
   const lower = id.trim().toLowerCase();
-  if (!lower || lower.includes('/')) return false;
+  if (!lower || lower.includes('/') || lower.startsWith('nim:')) return false;
   return lower.startsWith('mercury') || lower.startsWith('inception');
 }
 
+export function isNvidiaModelId(id: string): boolean {
+  return id.trim().toLowerCase().startsWith('nim:');
+}
+
+export function stripNvidiaPrefix(id: string): string {
+  return id.replace(/^nim:/i, '');
+}
+
 export function getAiBackendForModel(id: string, knownModels?: OpenRouterModelOption[]): AiBackend {
+  if (isNvidiaModelId(id)) return 'nvidia';
   const match = knownModels?.find((m) => m.id === id);
   if (match?.apiBackend) return match.apiBackend;
   return isInceptionModelId(id) ? 'inception' : 'openrouter';
@@ -838,18 +970,88 @@ export async function fetchLiveInceptionModels(
   return [];
 }
 
+const NON_CHAT_NIM_PATTERN =
+  /(embed|rerank|bge-|e5-|clip|nvclip|riva|parakeet|whisper|canary|tts|asr|magpie|fastpitch|hifigan|cosmos|edify|stable-diffusion|flux|sdxl|svd|trellis|alphafold|esm|openfold|diffdock|molmim|bionemo|fourcastnet|corrdiff|parse|ocr|paddleocr|deplot|neva-22b|grounding|yolox|retinanet|ocdnet|shieldgemma|content-safety|topic-control|jailbreak|safety|guard|reward)/i;
+
+function formatNvidiaDisplayName(rawId: string): string {
+  const slug = rawId.includes('/') ? rawId.split('/').slice(1).join('/') : rawId;
+  return (
+    slug
+      .split(/[-_]+/)
+      .map((part) => (part.length <= 3 ? part.toUpperCase() : part.charAt(0).toUpperCase() + part.slice(1)))
+      .join(' ') + ' (NIM)'
+  );
+}
+
+export async function fetchLiveNvidiaModels(
+  apiKey: string,
+  baseUrl: string
+): Promise<OpenRouterModelOption[]> {
+  const rawBase = (baseUrl || 'auto').trim();
+  const resolvedBase = resolveNvidiaBaseUrl(rawBase);
+
+  const mapList = (data: RawOpenRouterModel[]): OpenRouterModelOption[] =>
+    data
+      .filter((m) => Boolean(m.id) && !NON_CHAT_NIM_PATTERN.test(m.id))
+      .map((m) => {
+        const org = m.id.includes('/') ? m.id.split('/')[0] : 'nvidia';
+        const isNemotron = m.id.toLowerCase().includes('nemotron');
+        return {
+          id: `nim:${m.id}`,
+          name: m.name && m.name !== m.id ? `${m.name} (NIM)` : formatNvidiaDisplayName(m.id),
+          provider: `NVIDIA NIM · ${org}`,
+          apiBackend: 'nvidia',
+          category: 'nvidia',
+          tag: isNemotron ? 'NIM • NEMOTRON' : 'NIM LIVE',
+          description: m.description
+            ? m.description.replace(/\s+/g, ' ').trim().slice(0, 120)
+            : `Hosted on NVIDIA NIM (${resolvedBase})`,
+          pricingLabel: 'NVIDIA NIM',
+          contextLength: m.context_length,
+          isNvidia: true,
+          isLiveDiscovered: true,
+          created: m.created,
+        } satisfies OpenRouterModelOption;
+      });
+
+  // Prefer server proxy first (so pre-configured server NVIDIA_NIM_API_KEY + auto baseUrl works on Vercel)
+  try {
+    const res = await fetch(`/api/nvidia/models?baseUrl=${encodeURIComponent(rawBase)}`, {
+      headers: apiKey.trim() ? { 'x-nvidia-key': apiKey.trim() } : {},
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { data?: RawOpenRouterModel[] };
+      if (Array.isArray(json.data) && json.data.length > 0) return mapList(json.data);
+    }
+  } catch {
+    // fallback to browser direct if user supplied key
+  }
+
+  if (apiKey.trim()) {
+    const res = await fetch(`${resolvedBase}/models`, {
+      headers: { Authorization: `Bearer ${apiKey.trim()}` },
+    });
+    if (!res.ok) throw new Error(`NVIDIA NIM HTTP ${res.status}`);
+    const json = (await res.json()) as { data?: RawOpenRouterModel[] };
+    return mapList(json.data || []);
+  }
+
+  return [];
+}
+
 /**
- * Merges live OpenRouter & Inception Labs models with our late-2026 curated catalog:
+ * Merges live OpenRouter, Inception Labs & NVIDIA NIM models with our late-2026 curated catalog:
  * 1. Newly discovered LIVE stealth/* models bubble straight to the top!
- * 2. Curated Inception Labs & OpenRouter models inherit live context lengths & timestamps.
- * 3. Newly discovered Inception & Recursive models sit right beside their curated picks.
+ * 2. Curated Inception Labs, NVIDIA NIM & OpenRouter models inherit live metadata.
+ * 3. Newly discovered Inception, NVIDIA NIM & Recursive models surface right beside curated picks.
  * 4. Remaining live OpenRouter models are sorted newest-first by `created` timestamp.
  */
 export function mergeCuratedWithLiveModels(
   liveOpenRouter: OpenRouterModelOption[],
-  liveInception: OpenRouterModelOption[] = []
+  liveInception: OpenRouterModelOption[] = [],
+  liveNvidia: OpenRouterModelOption[] = []
 ): OpenRouterModelOption[] {
-  const combinedLive = [...liveInception, ...liveOpenRouter];
+  const combinedLive = [...liveInception, ...liveNvidia, ...liveOpenRouter];
   const liveMap = new Map(combinedLive.map((m) => [m.id, m]));
   const curatedIds = new Set(CURATED_OPENROUTER_MODELS.map((m) => m.id));
 
@@ -861,11 +1063,22 @@ export function mergeCuratedWithLiveModels(
     .filter((m) => !curatedIds.has(m.id))
     .sort((a, b) => (b.created || 0) - (a.created || 0));
 
+  const liveNewNvidia = liveNvidia
+    .filter((m) => !curatedIds.has(m.id))
+    .sort((a, b) => (b.created || 0) - (a.created || 0) || a.id.localeCompare(b.id));
+
   const liveNewRecursive = liveOpenRouter
     .filter((m) => m.isRecursive && !m.isStealth && !curatedIds.has(m.id))
     .sort((a, b) => (b.created || 0) - (a.created || 0));
 
-  const enrichedCurated = CURATED_OPENROUTER_MODELS.map((c) => {
+  // If live NVIDIA catalog returned models, keep curated NIM entries that exist live OR fallback if offline
+  const liveNvidiaIds = new Set(liveNvidia.map((m) => m.id));
+  const enrichedCurated = CURATED_OPENROUTER_MODELS.filter((c) => {
+    if (c.isNvidia && liveNvidiaIds.size > 0 && !liveNvidiaIds.has(c.id)) {
+      return false;
+    }
+    return true;
+  }).map((c) => {
     const match = liveMap.get(c.id);
     if (!match) return c;
     return {
@@ -881,6 +1094,7 @@ export function mergeCuratedWithLiveModels(
     ...liveNewInception.map((m) => m.id),
     ...liveNewRecursive.map((m) => m.id),
     ...enrichedCurated.map((m) => m.id),
+    ...liveNewNvidia.map((m) => m.id),
   ]);
 
   const remainingLiveNewest = liveOpenRouter
@@ -892,6 +1106,7 @@ export function mergeCuratedWithLiveModels(
     ...liveNewInception,
     ...liveNewRecursive,
     ...enrichedCurated,
+    ...liveNewNvidia,
     ...remainingLiveNewest,
   ];
 }
@@ -903,6 +1118,8 @@ export async function streamOpenRouterCompletion(params: {
   inceptionKey?: string;
   inceptionBaseUrl?: string;
   inceptionReasoningEffort?: InceptionReasoningEffort;
+  nvidiaApiKey?: string;
+  nvidiaBaseUrl?: string;
   route: OpenRouterRoute;
   model: string;
   messages: ORMessage[];
@@ -912,17 +1129,30 @@ export async function streamOpenRouterCompletion(params: {
   signal?: AbortSignal;
   onToken?: (contentSoFar: string, reasoningSoFar: string) => void;
 }): Promise<StreamTurnResult> {
-  const backend: AiBackend = params.apiBackend || (isInceptionModelId(params.model) ? 'inception' : 'openrouter');
+  const backend: AiBackend =
+    params.apiBackend ||
+    (isNvidiaModelId(params.model)
+      ? 'nvidia'
+      : isInceptionModelId(params.model)
+      ? 'inception'
+      : 'openrouter');
   const isInception = backend === 'inception';
+  const isNvidia = backend === 'nvidia';
 
   const cleanBase = isInception
     ? (params.inceptionBaseUrl || 'https://api.inceptionlabs.ai/v1').replace(/\/+$/, '')
+    : isNvidia
+    ? resolveNvidiaBaseUrl(params.nvidiaBaseUrl)
     : (params.baseUrl || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
 
-  const browserKey = (isInception ? params.inceptionKey || '' : params.apiKey || '').trim();
+  const browserKey = (
+    isInception ? params.inceptionKey || '' : isNvidia ? params.nvidiaApiKey || '' : params.apiKey || ''
+  ).trim();
+
+  const upstreamModel = isNvidia ? stripNvidiaPrefix(params.model) : params.model;
 
   const payload: Record<string, unknown> = {
-    model: params.model,
+    model: upstreamModel,
     messages: params.messages,
     temperature: params.temperature,
     max_tokens: params.maxTokens,
@@ -936,11 +1166,15 @@ export async function streamOpenRouterCompletion(params: {
     payload.tool_choice = 'auto';
   }
 
+  const providerName = isInception ? 'Inception Labs' : isNvidia ? 'NVIDIA NIM' : 'OpenRouter';
+
   const doDirect = () => {
     if (!browserKey) {
       throw new Error(
         isInception
           ? 'Inception Labs API key is missing. Configure INCEPTION_API_KEY on the server or enter it in Settings → Inception Labs.'
+          : isNvidia
+          ? 'NVIDIA NIM API key is missing. Configure NVIDIA_NIM_API_KEY on the server or enter it in Settings → NVIDIA NIM.'
           : 'OpenRouter API key is missing. Open Settings (⚙) and enter your OpenRouter key (sk-or-v1-...).'
       );
     }
@@ -948,7 +1182,7 @@ export async function streamOpenRouterCompletion(params: {
       Authorization: `Bearer ${browserKey}`,
       'Content-Type': 'application/json',
     };
-    if (!isInception) {
+    if (!isInception && !isNvidia) {
       headers['HTTP-Referer'] = window.location.origin;
       headers['X-Title'] = "Gingerbread Starr Nova's AI IDE";
     }
@@ -960,14 +1194,28 @@ export async function streamOpenRouterCompletion(params: {
     });
   };
 
+  const proxyEndpoint = isInception
+    ? '/api/inception/chat'
+    : isNvidia
+    ? '/api/nvidia/chat'
+    : '/api/openrouter/chat';
+  const proxyKeyHeader = isInception
+    ? 'x-inception-key'
+    : isNvidia
+    ? 'x-nvidia-key'
+    : 'x-openrouter-key';
+
   const doProxy = () =>
-    fetch(isInception ? '/api/inception/chat' : '/api/openrouter/chat', {
+    fetch(proxyEndpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(browserKey ? { [isInception ? 'x-inception-key' : 'x-openrouter-key']: browserKey } : {}),
+        ...(browserKey ? { [proxyKeyHeader]: browserKey } : {}),
       },
-      body: JSON.stringify({ ...payload, baseUrl: cleanBase }),
+      body: JSON.stringify({
+        ...payload,
+        baseUrl: isNvidia ? params.nvidiaBaseUrl || 'auto' : cleanBase,
+      }),
       signal: params.signal,
     });
 
@@ -977,24 +1225,30 @@ export async function streamOpenRouterCompletion(params: {
   } else if (params.route === 'proxy') {
     res = await doProxy();
   } else {
-    if (browserKey) {
+    // Prefer server proxy automatically for NVIDIA NIM & Inception when server key is used (avoids CORS on integrate.api.nvidia.com!)
+    if (isNvidia || !browserKey) {
+      try {
+        res = await doProxy();
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') throw err;
+        res = await doDirect();
+      }
+    } else {
       try {
         res = await doDirect();
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') throw err;
         res = await doProxy();
       }
-    } else {
-      res = await doProxy();
     }
   }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    let msg = `${isInception ? 'Inception Labs' : 'OpenRouter'} HTTP ${res.status}`;
+    let msg = `${providerName} HTTP ${res.status}`;
     try {
       const parsed = JSON.parse(errText);
-      msg = parsed?.error?.message || parsed?.error || msg;
+      msg = parsed?.error?.message || parsed?.error || parsed?.detail || msg;
     } catch {
       if (errText) msg = `${msg}: ${errText.slice(0, 240)}`;
     }

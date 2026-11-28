@@ -31,6 +31,27 @@ export const DEFAULT_INCEPTION_BASE_URL = (
   process.env.INCEPTION_BASE_URL || 'https://api.inceptionlabs.ai/v1'
 ).replace(/\/+$/, '');
 export const DEFAULT_INCEPTION_MODEL = process.env.INCEPTION_MODEL || 'mercury-3';
+
+export const NVIDIA_CLOUD_BASE_URL = 'https://integrate.api.nvidia.com/v1';
+export const DEFAULT_NVIDIA_MODEL =
+  process.env.NVIDIA_NIM_MODEL || 'nim:nvidia/nemotron-3-super-120b-a12b';
+
+export function resolveNvidiaBaseUrl(raw?: unknown): {
+  mode: 'auto' | 'custom';
+  baseUrl: string;
+} {
+  const input = String(raw ?? process.env.NVIDIA_NIM_BASE_URL ?? 'auto').trim();
+  if (!input || input.toLowerCase() === 'auto') {
+    return { mode: 'auto', baseUrl: NVIDIA_CLOUD_BASE_URL };
+  }
+  const trimmed = input.replace(/\/+$/, '');
+  const withV1 = /\/v\d+$/i.test(trimmed) ? trimmed : `${trimmed}/v1`;
+  return { mode: 'custom', baseUrl: withV1 };
+}
+
+function getNvidiaServerKey(): string {
+  return (process.env.NVIDIA_NIM_API_KEY || process.env.NVIDIA_API_KEY || '').trim();
+}
 export const WORKSPACE_SANDBOX = IS_VERCEL
   ? path.join(os.tmpdir(), 'gingerbread-nova-workspace')
   : path.join(REPO_ROOT, 'workspace');
@@ -1084,6 +1105,127 @@ app.post('/api/inception/fim', async (req: Request, res: Response) => {
     const info = classifyNetworkError(err);
     return res.status(503).json({
       error: info.message,
+      code: info.isNetworkBlocked ? 'EGRESS_BLOCKED' : 'NETWORK_ERROR',
+    });
+  }
+});
+
+// --- NVIDIA NIM OpenAI-Compatible Proxy (/api/nvidia/*) ---
+app.get('/api/nvidia/status', (req: Request, res: Response) => {
+  const key = getNvidiaServerKey();
+  const masked = key ? `${key.slice(0, 8)}••••${key.slice(-4)}` : null;
+  const resolved = resolveNvidiaBaseUrl(req.query.baseUrl || process.env.NVIDIA_NIM_BASE_URL);
+  res.json({
+    ok: true,
+    configured: Boolean(key),
+    keyPreview: masked,
+    baseUrlMode: resolved.mode,
+    baseUrl: resolved.baseUrl,
+    defaultModel: DEFAULT_NVIDIA_MODEL,
+    endpoint: `${resolved.baseUrl}/chat/completions`,
+  });
+});
+
+app.get('/api/nvidia/models', async (req: Request, res: Response) => {
+  const headerKey = String(req.headers['x-nvidia-key'] || '').trim();
+  const apiKey = headerKey || getNvidiaServerKey();
+  const { baseUrl } = resolveNvidiaBaseUrl(req.query.baseUrl);
+  if (!apiKey) {
+    return res.status(400).json({ error: 'NVIDIA_NIM_API_KEY is not configured', code: 'NO_API_KEY' });
+  }
+  try {
+    const upstream = await fetch(`${baseUrl}/models`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(15000),
+    });
+    const text = await upstream.text();
+    res.status(upstream.status);
+    res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
+    return res.send(text);
+  } catch (err) {
+    const info = classifyNetworkError(err);
+    return res.status(503).json({
+      error: info.message,
+      code: info.isNetworkBlocked ? 'EGRESS_BLOCKED' : 'NETWORK_ERROR',
+    });
+  }
+});
+
+app.post('/api/nvidia/chat', async (req: Request, res: Response) => {
+  const headerKey = String(req.headers['x-nvidia-key'] || '').trim();
+  const apiKey = headerKey || getNvidiaServerKey();
+  const { baseUrl } = resolveNvidiaBaseUrl(req.body?.baseUrl);
+
+  if (!apiKey) {
+    return res.status(400).json({
+      error: 'NVIDIA NIM API key required. Set NVIDIA_NIM_API_KEY in .env.local / Vercel or Settings.',
+      code: 'NO_API_KEY',
+    });
+  }
+
+  const { baseUrl: _ignored, ...rawPayload } = req.body || {};
+  const payload: Record<string, unknown> = {
+    ...rawPayload,
+    model: typeof rawPayload.model === 'string' ? rawPayload.model.replace(/^nim:/, '') : rawPayload.model,
+  };
+
+  try {
+    let upstream = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+
+    // Graceful retry if a specific NIM model rejects tools or extra chat_template_kwargs
+    if (
+      (upstream.status === 400 || upstream.status === 422) &&
+      ('tools' in payload || 'chat_template_kwargs' in payload)
+    ) {
+      const { tools: _t, tool_choice: _tc, chat_template_kwargs: _ctk, ...fallbackPayload } = payload;
+      upstream = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(fallbackPayload),
+      });
+    }
+
+    if (!upstream.ok) {
+      const errText = await upstream.text().catch(() => '');
+      return res.status(upstream.status).send(errText);
+    }
+
+    if (payload.stream && upstream.body) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+      const reader = upstream.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          res.write(Buffer.from(value));
+        }
+      } finally {
+        res.end();
+      }
+      return;
+    }
+
+    const json = await upstream.json();
+    return res.json(json);
+  } catch (err) {
+    const info = classifyNetworkError(err);
+    return res.status(503).json({
+      error: info.isNetworkBlocked
+        ? 'Server egress to integrate.api.nvidia.com is restricted in this sandbox (works natively on Vercel or local host).'
+        : `NVIDIA NIM proxy error: ${info.message}`,
       code: info.isNetworkBlocked ? 'EGRESS_BLOCKED' : 'NETWORK_ERROR',
     });
   }

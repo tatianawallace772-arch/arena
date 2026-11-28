@@ -5,7 +5,7 @@ export type SidebarTab = 'files' | 'search' | 'git' | 'voice' | 'tools';
 export type CenterViewMode = 'editor' | 'split' | 'preview' | 'diff';
 export type OpenRouterRoute = 'auto' | 'direct' | 'proxy';
 export type PersonaMode = 'nova' | 'balanced' | 'concise';
-export type AiBackend = 'openrouter' | 'inception';
+export type AiBackend = 'openrouter' | 'inception' | 'nvidia';
 export type InceptionReasoningEffort = 'instant' | 'low' | 'medium' | 'high';
 
 export interface FileTreeNode {
@@ -130,8 +130,19 @@ export interface InceptionStatusData {
   endpoint: string;
 }
 
+export interface NvidiaStatusData {
+  ok: boolean;
+  configured: boolean;
+  keyPreview: string | null;
+  baseUrlMode: 'auto' | 'custom';
+  baseUrl: string;
+  defaultModel: string;
+  endpoint: string;
+}
+
 export type OpenRouterModelCategory =
   | 'inception'
+  | 'nvidia'
   | 'stealth'
   | 'recursive'
   | 'frontier'
@@ -154,6 +165,7 @@ export interface OpenRouterModelOption {
   isStealth?: boolean;
   isRecursive?: boolean;
   isInception?: boolean;
+  isNvidia?: boolean;
   isLiveDiscovered?: boolean;
   created?: number;
 }
@@ -173,6 +185,10 @@ export interface IdeSettings {
   inceptionKey: string;
   inceptionBaseUrl: string;
   inceptionReasoningEffort: InceptionReasoningEffort;
+
+  // NVIDIA NIM (Auto Base URL → https://integrate.api.nvidia.com/v1)
+  nvidiaApiKey: string;
+  nvidiaBaseUrl: string;
 
   // Fish Audio TTS
   fishApiKey: string;

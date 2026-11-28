@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   CheckCircle2,
+  Cpu,
   Eye,
   EyeOff,
   FolderCog,
@@ -12,21 +13,29 @@ import {
   Zap,
 } from 'lucide-react';
 import { resetStarterWorkspace } from '../lib/api';
-import { fetchLiveInceptionModels, fetchLiveOpenRouterModels } from '../lib/openrouter';
+import {
+  DEFAULT_NVIDIA_MODEL,
+  fetchLiveInceptionModels,
+  fetchLiveNvidiaModels,
+  fetchLiveOpenRouterModels,
+  resolveNvidiaBaseUrl,
+} from '../lib/openrouter';
 import type {
   FishStatusData,
   IdeSettings,
   InceptionReasoningEffort,
   InceptionStatusData,
+  NvidiaStatusData,
   ThemeId,
 } from '../types';
 
 interface SettingsModalProps {
   open: boolean;
-  initialTab: 'inception' | 'openrouter' | 'fish' | 'editor' | 'workspace';
+  initialTab: 'inception' | 'nvidia' | 'openrouter' | 'fish' | 'editor' | 'workspace';
   settings: IdeSettings;
   fishStatus: FishStatusData | null;
   inceptionStatus: InceptionStatusData | null;
+  nvidiaStatus: NvidiaStatusData | null;
   serverHasOpenRouterKey: boolean;
   onClose: () => void;
   onUpdateSettings: (patch: Partial<IdeSettings>) => void;
@@ -41,6 +50,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   fishStatus,
   inceptionStatus,
+  nvidiaStatus,
   serverHasOpenRouterKey,
   onClose,
   onUpdateSettings,
@@ -51,11 +61,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [tab, setTab] = useState(initialTab);
   const [showOrKey, setShowOrKey] = useState(false);
   const [showIncKey, setShowIncKey] = useState(false);
+  const [showNvKey, setShowNvKey] = useState(false);
   const [showFishKey, setShowFishKey] = useState(false);
   const [testingOr, setTestingOr] = useState(false);
   const [orTestMsg, setOrTestMsg] = useState<string | null>(null);
   const [testingInc, setTestingInc] = useState(false);
   const [incTestMsg, setIncTestMsg] = useState<string | null>(null);
+  const [testingNv, setTestingNv] = useState(false);
+  const [nvTestMsg, setNvTestMsg] = useState<string | null>(null);
 
   React.useEffect(() => {
     setTab(initialTab);
@@ -96,6 +109,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const testNvidia = async () => {
+    setTestingNv(true);
+    setNvTestMsg(null);
+    try {
+      const models = await fetchLiveNvidiaModels(settings.nvidiaApiKey, settings.nvidiaBaseUrl);
+      const summary = `${models.length} live chat NIM model(s) via ${resolveNvidiaBaseUrl(settings.nvidiaBaseUrl)}`;
+      setNvTestMsg(`Connected! ${summary}`);
+      onNotify('success', 'NVIDIA NIM connected', summary);
+    } catch (err) {
+      setNvTestMsg(`Connection failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setTestingNv(false);
+    }
+  };
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-dialog settings-dialog" onClick={(e) => e.stopPropagation()}>
@@ -104,7 +132,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <img src="/nova/nova-idle.png" alt="Nova" className="modal-nova-ico" />
             <div>
               <h2>Gingerbread Starr Nova IDE Settings</h2>
-              <p>Configure Inception Labs, OpenRouter AI, Fish Audio Voice Server, Monaco Editor &amp; Workspace</p>
+              <p>Configure Inception Labs, NVIDIA NIM, OpenRouter AI, Fish Audio Voice Server &amp; Workspace</p>
             </div>
           </div>
           <button className="icon-btn" onClick={onClose} title="Close Settings">
@@ -116,6 +144,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <nav className="settings-nav">
             <button className={tab === 'inception' ? 'active' : ''} onClick={() => setTab('inception')}>
               <Zap size={15} /> Inception Labs
+            </button>
+            <button className={tab === 'nvidia' ? 'active' : ''} onClick={() => setTab('nvidia')}>
+              <Cpu size={15} /> NVIDIA NIM
             </button>
             <button className={tab === 'openrouter' ? 'active' : ''} onClick={() => setTab('openrouter')}>
               <KeyRound size={15} /> OpenRouter API
@@ -214,6 +245,83 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <Zap size={13} /> Use mercury-3 Now
                   </button>
                   {incTestMsg && <span className="test-feedback">{incTestMsg}</span>}
+                </div>
+              </div>
+            )}
+
+            {tab === 'nvidia' && (
+              <div className="settings-group">
+                <h3>NVIDIA NIM Accelerated Inference</h3>
+                <p className="settings-hint">
+                  OpenAI-compatible cloud &amp; self-hosted NVIDIA NIM microservices (Nemotron 3, DeepSeek V4,
+                  Qwen3 Coder, Kimi, Mistral Large, Llama). Leave Base URL set to <code>auto</code> to
+                  automatically route to <code>https://integrate.api.nvidia.com/v1</code>.
+                </p>
+
+                <div className="server-badge-card">
+                  <CheckCircle2 size={15} className="ok-ico" />
+                  <div>
+                    <strong>
+                      Server Key:{' '}
+                      {nvidiaStatus?.configured
+                        ? `Pre-loaded from server env (${nvidiaStatus.keyPreview})`
+                        : 'Not set in server env'}
+                    </strong>
+                    <div className="sub-note">
+                      Resolved Base URL ({(!settings.nvidiaBaseUrl || settings.nvidiaBaseUrl.toLowerCase() === 'auto') ? 'auto' : 'custom'}):{' '}
+                      <code>{resolveNvidiaBaseUrl(settings.nvidiaBaseUrl)}</code>
+                    </div>
+                  </div>
+                </div>
+
+                <label className="field-label">
+                  Optional Browser API Key Override (leave blank to use server key securely)
+                  <div className="secret-input-row">
+                    <input
+                      type={showNvKey ? 'text' : 'password'}
+                      value={settings.nvidiaApiKey}
+                      onChange={(e) => onUpdateSettings({ nvidiaApiKey: e.target.value })}
+                      placeholder="nvapi-... (optional override)"
+                    />
+                    <button type="button" className="icon-btn" onClick={() => setShowNvKey((v) => !v)}>
+                      {showNvKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                  </div>
+                </label>
+
+                <label className="field-label">
+                  NVIDIA NIM Base URL (use “auto” for NVIDIA Cloud API)
+                  <div className="secret-input-row">
+                    <input
+                      value={settings.nvidiaBaseUrl}
+                      onChange={(e) => onUpdateSettings({ nvidiaBaseUrl: e.target.value })}
+                      placeholder="auto (→ https://integrate.api.nvidia.com/v1)"
+                    />
+                    <button
+                      type="button"
+                      className="mini-action-btn"
+                      onClick={() => onUpdateSettings({ nvidiaBaseUrl: 'auto' })}
+                      title="Reset to automatic NVIDIA NIM cloud URL"
+                    >
+                      Auto
+                    </button>
+                  </div>
+                </label>
+
+                <div className="settings-action-row">
+                  <button className="primary-btn" onClick={testNvidia} disabled={testingNv}>
+                    <RefreshCw size={13} className={testingNv ? 'spin' : ''} /> Test NVIDIA NIM Connection
+                  </button>
+                  <button
+                    className="secondary-btn"
+                    onClick={() => {
+                      onUpdateSettings({ selectedModel: DEFAULT_NVIDIA_MODEL });
+                      onNotify('success', 'Switched to NVIDIA NIM (Nemotron 3 Super)');
+                    }}
+                  >
+                    <Cpu size={13} /> Use Nemotron 3 Super Now
+                  </button>
+                  {nvTestMsg && <span className="test-feedback">{nvTestMsg}</span>}
                 </div>
               </div>
             )}

@@ -36,6 +36,7 @@ import {
   fetchGitDiff,
   fetchGitStatus,
   fetchInceptionServerStatus,
+  fetchNvidiaServerStatus,
   fetchOpenRouterServerStatus,
   fetchSystemInfo,
   readWorkspaceFile,
@@ -47,10 +48,13 @@ import { detectLanguage, getRunCommandForFile } from './lib/languages';
 import {
   buildSystemPrompt,
   DEFAULT_AI_MODEL,
+  DEFAULT_NVIDIA_MODEL,
   IDE_AGENT_TOOLS,
   isInceptionModelId,
+  isNvidiaModelId,
   LEGACY_MODEL_MIGRATION,
   streamOpenRouterCompletion,
+  stripNvidiaPrefix,
   type ORMessage,
 } from './lib/openrouter';
 import type {
@@ -64,6 +68,7 @@ import type {
   IdeSettings,
   InceptionStatusData,
   NovaPose,
+  NvidiaStatusData,
   OpenTab,
   SidebarTab,
   SystemInfo,
@@ -87,6 +92,9 @@ const DEFAULT_SETTINGS: IdeSettings = {
   inceptionKey: '',
   inceptionBaseUrl: 'https://api.inceptionlabs.ai/v1',
   inceptionReasoningEffort: 'medium',
+
+  nvidiaApiKey: '',
+  nvidiaBaseUrl: 'auto',
 
   fishApiKey: '',
   fishVoiceId: '805bcacfee884b78a1e70ce753346454',
@@ -189,6 +197,7 @@ export default function App() {
   const [gitStatus, setGitStatus] = useState<GitStatusData | null>(null);
   const [fishStatus, setFishStatus] = useState<FishStatusData | null>(null);
   const [inceptionStatus, setInceptionStatus] = useState<InceptionStatusData | null>(null);
+  const [nvidiaStatus, setNvidiaStatus] = useState<NvidiaStatusData | null>(null);
   const [serverHasOrKey, setServerHasOrKey] = useState(false);
   const [termConnected, setTermConnected] = useState(false);
 
@@ -202,7 +211,7 @@ export default function App() {
   // Modals & Toasts
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
-    'inception' | 'openrouter' | 'fish' | 'editor' | 'workspace'
+    'inception' | 'nvidia' | 'openrouter' | 'fish' | 'editor' | 'workspace'
   >('inception');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteMode, setPaletteMode] = useState<'files' | 'commands'>('files');
@@ -341,6 +350,9 @@ export default function App() {
         .catch(() => undefined);
       fetchInceptionServerStatus()
         .then(setInceptionStatus)
+        .catch(() => undefined);
+      fetchNvidiaServerStatus()
+        .then(setNvidiaStatus)
         .catch(() => undefined);
 
       // Auto-open starter files in sandbox mode
@@ -844,6 +856,8 @@ export default function App() {
             inceptionKey: settings.inceptionKey,
             inceptionBaseUrl: settings.inceptionBaseUrl,
             inceptionReasoningEffort: settings.inceptionReasoningEffort,
+            nvidiaApiKey: settings.nvidiaApiKey,
+            nvidiaBaseUrl: settings.nvidiaBaseUrl,
             route: settings.openRouterRoute,
             model: settings.selectedModel,
             messages: apiMessages,
@@ -945,7 +959,11 @@ export default function App() {
           updateAssistantMsg({ content: finalVisibleText || '(Stopped)' });
         } else {
           const message = err instanceof Error ? err.message : String(err);
-          const providerLabel = isInceptionModelId(settings.selectedModel) ? 'Inception Labs' : 'OpenRouter';
+          const providerLabel = isNvidiaModelId(settings.selectedModel)
+            ? 'NVIDIA NIM'
+            : isInceptionModelId(settings.selectedModel)
+            ? 'Inception Labs'
+            : 'OpenRouter';
           setNovaPose('idle');
           setNovaStatusLine(`${providerLabel} error — check Settings`);
           updateAssistantMsg({ error: message, pose: 'idle' });
@@ -1007,7 +1025,9 @@ export default function App() {
       { id: 'voice-studio', label: 'Open Fish Audio Voice Studio', category: 'Voice', run: () => { setSidebarOpen(true); setSidebarTab('voice'); } },
       { id: 'voice-greet', label: 'Speak Nova Greeting (Fish Audio)', category: 'Voice', run: () => void speakText("Hey there! Gingerbread Starr Nova's AI IDE is live and ready to code!") },
       { id: 'use-mercury3', label: 'Switch AI Model to Inception Mercury 3 (1,068 tok/s)', category: 'AI', run: () => updateSettings({ selectedModel: 'mercury-3' }) },
+      { id: 'use-nim', label: 'Switch AI Model to NVIDIA NIM (Nemotron 3 Super)', category: 'AI', run: () => updateSettings({ selectedModel: DEFAULT_NVIDIA_MODEL }) },
       { id: 'settings-inc', label: 'Configure Inception Labs API (Mercury 3)', category: 'Settings', run: () => { setSettingsInitialTab('inception'); setSettingsOpen(true); } },
+      { id: 'settings-nim', label: 'Configure NVIDIA NIM API & Auto Base URL', category: 'Settings', run: () => { setSettingsInitialTab('nvidia'); setSettingsOpen(true); } },
       { id: 'settings-or', label: 'Configure OpenRouter API Key', category: 'Settings', run: () => { setSettingsInitialTab('openrouter'); setSettingsOpen(true); } },
       { id: 'settings-fish', label: 'Configure Fish Audio Server', category: 'Settings', run: () => { setSettingsInitialTab('fish'); setSettingsOpen(true); } },
       { id: 'snow', label: 'Toggle Festive Starlight Snowfall', category: 'Theme', run: () => updateSettings({ snowfall: !settings.snowfall }) },
@@ -1330,6 +1350,7 @@ export default function App() {
                 settings={settings}
                 serverHasOpenRouterKey={serverHasOrKey}
                 inceptionStatus={inceptionStatus}
+                nvidiaStatus={nvidiaStatus}
                 activeFilePath={activePath}
                 hasSelection={selectedCode.trim().length > 2}
                 onSelectSession={setActiveSessionId}
@@ -1406,15 +1427,25 @@ export default function App() {
           <button
             className="status-item"
             onClick={() => {
-              setSettingsInitialTab(isInceptionModelId(settings.selectedModel) ? 'inception' : 'openrouter');
+              setSettingsInitialTab(
+                isNvidiaModelId(settings.selectedModel)
+                  ? 'nvidia'
+                  : isInceptionModelId(settings.selectedModel)
+                  ? 'inception'
+                  : 'openrouter'
+              );
               setSettingsOpen(true);
             }}
             title="AI Model & Provider Settings"
           >
             <Sparkles size={12} />
             <span>
-              {isInceptionModelId(settings.selectedModel) ? 'Inception Labs' : 'OpenRouter'}:{' '}
-              {settings.selectedModel.split('/').pop()} ({settings.agentMode ? 'Agent' : 'Chat'})
+              {isNvidiaModelId(settings.selectedModel)
+                ? 'NVIDIA NIM'
+                : isInceptionModelId(settings.selectedModel)
+                ? 'Inception Labs'
+                : 'OpenRouter'}
+              : {stripNvidiaPrefix(settings.selectedModel).split('/').pop()} ({settings.agentMode ? 'Agent' : 'Chat'})
             </span>
           </button>
 
@@ -1439,6 +1470,7 @@ export default function App() {
         settings={settings}
         fishStatus={fishStatus}
         inceptionStatus={inceptionStatus}
+        nvidiaStatus={nvidiaStatus}
         serverHasOpenRouterKey={serverHasOrKey}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={updateSettings}

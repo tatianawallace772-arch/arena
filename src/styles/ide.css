@@ -2056,6 +2056,10 @@ kbd {
   color: #38bdf8;
   flex-shrink: 0;
 }
+.nvidia-ico {
+  color: #84cc16;
+  flex-shrink: 0;
+}
 .inception-effort-bar {
   display: flex;
   align-items: center;
@@ -2231,6 +2235,11 @@ kbd {
   border: 1px solid rgba(56, 189, 248, 0.55);
   color: #7dd3fc;
 }
+.model-tag.nvidia {
+  background: rgba(118, 185, 0, 0.2);
+  border: 1px solid rgba(132, 204, 22, 0.55);
+  color: #bef264;
+}
 .model-tag.stealth-live {
   background: rgba(168, 85, 247, 0.26);
   border: 1px solid rgba(216, 180, 254, 0.65);
@@ -2250,6 +2259,9 @@ kbd {
 }
 [data-theme='frosted-cream-light'] .model-tag.inception {
   color: #0369a1;
+}
+[data-theme='frosted-cream-light'] .model-tag.nvidia {
+  color: #3f6212;
 }
 [data-theme='frosted-cream-light'] .model-tag.stealth,
 [data-theme='frosted-cream-light'] .model-tag.stealth-live {

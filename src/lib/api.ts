@@ -3,6 +3,7 @@ import type {
   FishStatusData,
   GitStatusData,
   InceptionStatusData,
+  NvidiaStatusData,
   SearchHit,
   SystemInfo,
   WorkspaceMode,
@@ -183,4 +184,9 @@ export async function fetchOpenRouterServerStatus(): Promise<{ configured: boole
 
 export async function fetchInceptionServerStatus(): Promise<InceptionStatusData> {
   return jsonFetch<InceptionStatusData>('/api/inception/status');
+}
+
+export async function fetchNvidiaServerStatus(baseUrl?: string): Promise<NvidiaStatusData> {
+  const qs = baseUrl ? `?baseUrl=${encodeURIComponent(baseUrl)}` : '';
+  return jsonFetch<NvidiaStatusData>(`/api/nvidia/status${qs}`);
 }
