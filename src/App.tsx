@@ -1025,7 +1025,7 @@ export default function App() {
       { id: 'voice-studio', label: 'Open Fish Audio Voice Studio', category: 'Voice', run: () => { setSidebarOpen(true); setSidebarTab('voice'); } },
       { id: 'voice-greet', label: 'Speak Nova Greeting (Fish Audio)', category: 'Voice', run: () => void speakText("Hey there! Gingerbread Starr Nova's AI IDE is live and ready to code!") },
       { id: 'use-mercury3', label: 'Switch AI Model to Inception Mercury 3 (1,068 tok/s)', category: 'AI', run: () => updateSettings({ selectedModel: 'mercury-3' }) },
-      { id: 'use-nim', label: 'Switch AI Model to NVIDIA NIM (Nemotron 3 Super)', category: 'AI', run: () => updateSettings({ selectedModel: DEFAULT_NVIDIA_MODEL }) },
+      { id: 'use-nim', label: 'Switch AI Model to NVIDIA NIM (Nemotron 3.5 Super)', category: 'AI', run: () => updateSettings({ selectedModel: DEFAULT_NVIDIA_MODEL }) },
       { id: 'settings-inc', label: 'Configure Inception Labs API (Mercury 3)', category: 'Settings', run: () => { setSettingsInitialTab('inception'); setSettingsOpen(true); } },
       { id: 'settings-nim', label: 'Configure NVIDIA NIM API & Auto Base URL', category: 'Settings', run: () => { setSettingsInitialTab('nvidia'); setSettingsOpen(true); } },
       { id: 'settings-or', label: 'Configure OpenRouter API Key', category: 'Settings', run: () => { setSettingsInitialTab('openrouter'); setSettingsOpen(true); } },

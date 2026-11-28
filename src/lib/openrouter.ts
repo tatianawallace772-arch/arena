@@ -8,7 +8,7 @@ import type {
 } from '../types';
 
 export const DEFAULT_INCEPTION_MODEL = 'mercury-3';
-export const DEFAULT_NVIDIA_MODEL = 'nim:nvidia/nemotron-3-super-120b-a12b';
+export const DEFAULT_NVIDIA_MODEL = 'nim:nvidia/nemotron-3.5-super-vl-120b-a12b';
 export const NVIDIA_CLOUD_BASE_URL = 'https://integrate.api.nvidia.com/v1';
 export const DEFAULT_OPENROUTER_MODEL = 'anthropic/claude-sonnet-5.5';
 export const DEFAULT_AI_MODEL = DEFAULT_INCEPTION_MODEL;
@@ -80,13 +80,13 @@ export const INCEPTION_CURATED_MODELS: OpenRouterModelOption[] = [
 
 export const NVIDIA_CURATED_MODELS: OpenRouterModelOption[] = [
   {
-    id: 'nim:nvidia/nemotron-3-super-120b-a12b',
-    name: 'Nemotron 3 Super 120B (NIM)',
+    id: 'nim:nvidia/nemotron-3.5-super-vl-120b-a12b',
+    name: 'Nemotron 3.5 Super 120B (NIM)',
     provider: 'NVIDIA NIM',
     apiBackend: 'nvidia',
     category: 'nvidia',
-    tag: 'NIM • 1M CTX',
-    description: 'Hybrid Mamba-Transformer MoE (12B active) · Agentic coding & reasoning via NVIDIA NIM',
+    tag: 'NIM • NOV 2026',
+    description: 'Latest Nemotron 3.5 Super 120B (12B active) multimodal & agentic coding model on NVIDIA NIM',
     pricingLabel: 'NVIDIA NIM',
     contextLength: 1000000,
     isNvidia: true,
@@ -104,87 +104,107 @@ export const NVIDIA_CURATED_MODELS: OpenRouterModelOption[] = [
     isNvidia: true,
   },
   {
-    id: 'nim:deepseek-ai/deepseek-v4-pro',
-    name: 'DeepSeek V4 Pro (NIM)',
-    provider: 'NVIDIA NIM',
+    id: 'nim:moonshotai/kimi-k3.1-pro',
+    name: 'Kimi K3.1 Pro (NIM)',
+    provider: 'NVIDIA NIM · moonshotai',
     apiBackend: 'nvidia',
     category: 'nvidia',
-    tag: 'NIM • CODE',
-    description: '1M-context DeepSeek V4 Pro hosted on NVIDIA NIM accelerated inference stack',
+    tag: 'NIM • 1M TOOLS',
+    description: '1M-context Kimi K3.1 Pro with native thinking, structured output & tool calling on NIM',
     pricingLabel: 'NVIDIA NIM',
-    contextLength: 1000000,
+    contextLength: 1048576,
     isNvidia: true,
   },
   {
-    id: 'nim:deepseek-ai/deepseek-v4-flash',
-    name: 'DeepSeek V4 Flash (NIM)',
-    provider: 'NVIDIA NIM',
+    id: 'nim:mistralai/mistral-large-4-1t-a52b',
+    name: 'Mistral Large 4 1T (NIM)',
+    provider: 'NVIDIA NIM · mistralai',
+    apiBackend: 'nvidia',
+    category: 'nvidia',
+    tag: 'NIM • 1T MOE',
+    description: 'Flagship 1-trillion-parameter Mistral Large 4 (52B active) hosted on NVIDIA NIM',
+    pricingLabel: 'NVIDIA NIM',
+    contextLength: 262144,
+    isNvidia: true,
+  },
+  {
+    id: 'nim:z-ai/glm-5.3-flash',
+    name: 'GLM-5.3 Flash (NIM)',
+    provider: 'NVIDIA NIM · z-ai',
     apiBackend: 'nvidia',
     category: 'nvidia',
     tag: 'NIM • FAST',
-    description: 'High-speed 1M-context DeepSeek V4 Flash hosted on NVIDIA NIM',
+    description: 'Blazing-fast Z.ai GLM-5.3 Flash coding & agent model hosted on NVIDIA NIM',
     pricingLabel: 'NVIDIA NIM',
-    contextLength: 1000000,
+    contextLength: 202752,
     isNvidia: true,
   },
   {
-    id: 'nim:qwen/qwen3-coder-480b-a35b-instruct',
-    name: 'Qwen3 Coder 480B (NIM)',
+    id: 'nim:minimaxai/minimax-m3.1-flash',
+    name: 'MiniMax M3.1 Flash (NIM)',
+    provider: 'NVIDIA NIM · minimaxai',
+    apiBackend: 'nvidia',
+    category: 'nvidia',
+    tag: 'NIM • FLASH',
+    description: 'High-speed MiniMax M3.1 Flash software-engineering model on NVIDIA NIM',
+    pricingLabel: 'NVIDIA NIM',
+    contextLength: 204800,
+    isNvidia: true,
+  },
+  {
+    id: 'nim:nvidia/nemotron-3.5-lightning-30b-a3b',
+    name: 'Nemotron 3.5 Lightning 30B (NIM)',
     provider: 'NVIDIA NIM',
     apiBackend: 'nvidia',
     category: 'nvidia',
-    tag: 'NIM • CODER',
-    description: '480B/35B active MoE coding specialist hosted on NVIDIA NIM',
+    tag: 'NIM • SPEED',
+    description: 'Ultra-low-latency 30B/3B active Nemotron 3.5 Lightning model on NVIDIA NIM',
     pricingLabel: 'NVIDIA NIM',
     contextLength: 262144,
     isNvidia: true,
   },
   {
-    id: 'nim:qwen/qwen3.5-397b-a17b',
-    name: 'Qwen 3.5 397B A17B (NIM)',
+    id: 'nim:nvidia/nemotron-3.5-bolt-e4b',
+    name: 'Nemotron 3.5 Bolt E4B (NIM)',
     provider: 'NVIDIA NIM',
     apiBackend: 'nvidia',
     category: 'nvidia',
-    tag: 'NIM • MOE',
-    description: '397B sparse MoE general & coding model on NVIDIA NIM',
+    tag: 'NIM • BOLT',
+    description: 'Instant-response Nemotron 3.5 Bolt edge-class assistant hosted on NVIDIA NIM',
     pricingLabel: 'NVIDIA NIM',
-    contextLength: 262144,
     isNvidia: true,
   },
   {
-    id: 'nim:moonshotai/kimi-k2-instruct',
-    name: 'Kimi K2 Instruct (NIM)',
-    provider: 'NVIDIA NIM',
-    apiBackend: 'nvidia',
-    category: 'nvidia',
-    tag: 'NIM • AGENT',
-    description: 'Agentic tool-use & long-context coding model hosted on NVIDIA NIM',
-    pricingLabel: 'NVIDIA NIM',
-    contextLength: 131072,
-    isNvidia: true,
-  },
-  {
-    id: 'nim:mistralai/mistral-large-3-675b-instruct-2512',
-    name: 'Mistral Large 3 675B (NIM)',
-    provider: 'NVIDIA NIM',
-    apiBackend: 'nvidia',
-    category: 'nvidia',
-    tag: 'NIM • LARGE',
-    description: '675B flagship Mistral model running on NVIDIA NIM',
-    pricingLabel: 'NVIDIA NIM',
-    contextLength: 262144,
-    isNvidia: true,
-  },
-  {
-    id: 'nim:nvidia/llama-3.3-nemotron-super-49b-v1',
-    name: 'Llama 3.3 Nemotron Super 49B (NIM)',
+    id: 'nim:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+    name: 'Nemotron 3 Nano Omni Reasoning (NIM)',
     provider: 'NVIDIA NIM',
     apiBackend: 'nvidia',
     category: 'nvidia',
     tag: 'NIM • REASON',
-    description: 'High-efficiency NVIDIA Nemotron Super 49B reasoning & tool-calling model',
+    description: '30B/3B active Nemotron 3 Nano Omni reasoning model with thinking traces',
     pricingLabel: 'NVIDIA NIM',
-    contextLength: 131072,
+    isNvidia: true,
+  },
+  {
+    id: 'nim:poolside/laguna-xs-2.1',
+    name: 'Poolside Laguna XS 2.1 (NIM)',
+    provider: 'NVIDIA NIM · poolside',
+    apiBackend: 'nvidia',
+    category: 'nvidia',
+    tag: 'NIM • CODER',
+    description: 'Poolside software-engineering specialist Laguna XS 2.1 hosted on NVIDIA NIM',
+    pricingLabel: 'NVIDIA NIM',
+    isNvidia: true,
+  },
+  {
+    id: 'nim:stepfun-ai/step-5-preview',
+    name: 'StepFun Step-5 Preview (NIM)',
+    provider: 'NVIDIA NIM · stepfun-ai',
+    apiBackend: 'nvidia',
+    category: 'nvidia',
+    tag: 'NIM • PREVIEW',
+    description: 'Next-gen Step-5 Preview frontier model hosted on NVIDIA NIM',
+    pricingLabel: 'NVIDIA NIM',
     isNvidia: true,
   },
 ];
@@ -830,6 +850,7 @@ interface RawOpenRouterModel {
   description?: string;
   created?: number;
   context_length?: number;
+  context_window?: number;
   pricing?: { prompt?: string; completion?: string };
   supported_endpoints?: string[];
 }
@@ -971,7 +992,7 @@ export async function fetchLiveInceptionModels(
 }
 
 const NON_CHAT_NIM_PATTERN =
-  /(embed|rerank|bge-|e5-|clip|nvclip|riva|parakeet|whisper|canary|tts|asr|magpie|fastpitch|hifigan|cosmos|edify|stable-diffusion|flux|sdxl|svd|trellis|alphafold|esm|openfold|diffdock|molmim|bionemo|fourcastnet|corrdiff|parse|ocr|paddleocr|deplot|neva-22b|grounding|yolox|retinanet|ocdnet|shieldgemma|content-safety|topic-control|jailbreak|safety|guard|reward)/i;
+  /(embed|rerank|bge-|e5-|clip|nvclip|riva|parakeet|whisper|canary|tts|asr|magpie|fastpitch|hifigan|cosmos|edify|stable-diffusion|flux|sdxl|svd|trellis|alphafold|esm|openfold|diffdock|molmim|bionemo|fourcastnet|corrdiff|parse|ocr|paddleocr|deplot|neva-22b|grounding|yolox|retinanet|ocdnet|shieldgemma|content-safety|topic-control|jailbreak|safety|guard|reward|gliner|pii|detector|ising-calibration)/i;
 
 function formatNvidiaDisplayName(rawId: string): string {
   const slug = rawId.includes('/') ? rawId.split('/').slice(1).join('/') : rawId;
@@ -1007,7 +1028,7 @@ export async function fetchLiveNvidiaModels(
             ? m.description.replace(/\s+/g, ' ').trim().slice(0, 120)
             : `Hosted on NVIDIA NIM (${resolvedBase})`,
           pricingLabel: 'NVIDIA NIM',
-          contextLength: m.context_length,
+          contextLength: m.context_length || m.context_window,
           isNvidia: true,
           isLiveDiscovered: true,
           created: m.created,

@@ -34,7 +34,7 @@ export const DEFAULT_INCEPTION_MODEL = process.env.INCEPTION_MODEL || 'mercury-3
 
 export const NVIDIA_CLOUD_BASE_URL = 'https://integrate.api.nvidia.com/v1';
 export const DEFAULT_NVIDIA_MODEL =
-  process.env.NVIDIA_NIM_MODEL || 'nim:nvidia/nemotron-3-super-120b-a12b';
+  process.env.NVIDIA_NIM_MODEL || 'nim:nvidia/nemotron-3.5-super-vl-120b-a12b';
 
 export function resolveNvidiaBaseUrl(raw?: unknown): {
   mode: 'auto' | 'custom';

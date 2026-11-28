@@ -316,10 +316,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="secondary-btn"
                     onClick={() => {
                       onUpdateSettings({ selectedModel: DEFAULT_NVIDIA_MODEL });
-                      onNotify('success', 'Switched to NVIDIA NIM (Nemotron 3 Super)');
+                      onNotify('success', 'Switched to NVIDIA NIM (Nemotron 3.5 Super)');
                     }}
                   >
-                    <Cpu size={13} /> Use Nemotron 3 Super Now
+                    <Cpu size={13} /> Use Nemotron 3.5 Super Now
                   </button>
                   {nvTestMsg && <span className="test-feedback">{nvTestMsg}</span>}
                 </div>
