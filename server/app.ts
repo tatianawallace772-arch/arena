@@ -1230,3 +1230,611 @@ app.post('/api/nvidia/chat', async (req: Request, res: Response) => {
     });
   }
 });
+
+// --- Custom AI Providers Proxy (/api/custom/*) ---
+const BLOCKED_CUSTOM_HOSTS = new Set([
+  '169.254.169.254',
+  '169.254.170.2',
+  'metadata.google.internal',
+  'metadata.goog',
+  'metadata.azure.com',
+  'fd00:ec2::254',
+  '[fd00:ec2::254]',
+]);
+
+const FORBIDDEN_HEADER_NAMES = new Set([
+  'host',
+  'content-length',
+  'connection',
+  'transfer-encoding',
+  'upgrade',
+  'keep-alive',
+]);
+
+function validateCustomBaseUrl(rawUrl: unknown): string {
+  const str = String(rawUrl || '').trim();
+  if (!str) throw new Error('Base URL is required');
+  let parsed: URL;
+  try {
+    parsed = new URL(str);
+  } catch {
+    throw new Error('Invalid Base URL — must start with http:// or https://');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Base URL must use http:// or https://');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (BLOCKED_CUSTOM_HOSTS.has(host) || host.startsWith('169.254.')) {
+    throw new Error('Blocked metadata host address');
+  }
+  return str.replace(/\/+$/, '');
+}
+
+function sanitizeCustomHeaders(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = k.trim();
+    if (!key || FORBIDDEN_HEADER_NAMES.has(key.toLowerCase())) continue;
+    if (v === undefined || v === null) continue;
+    out[key] = String(v);
+  }
+  return out;
+}
+
+function resolveCustomOpenAiUrl(baseUrl: string, kind: 'chat' | 'models'): string {
+  const clean = baseUrl.replace(/\/+$/, '');
+  if (kind === 'chat') {
+    if (/\/chat\/completions$/i.test(clean)) return clean;
+    return `${clean}/chat/completions`;
+  }
+  const withoutChat = clean.replace(/\/chat\/completions$/i, '');
+  if (/\/models$/i.test(withoutChat)) return withoutChat;
+  return `${withoutChat}/models`;
+}
+
+function resolveCustomAnthropicUrl(baseUrl: string, kind: 'messages' | 'models'): string {
+  const clean = baseUrl.replace(/\/+$/, '');
+  if (kind === 'messages') {
+    if (/\/messages$/i.test(clean)) return clean;
+    return /\/v\d+$/i.test(clean) ? `${clean}/messages` : `${clean}/v1/messages`;
+  }
+  const withoutMsg = clean.replace(/\/messages$/i, '');
+  if (/\/models$/i.test(withoutMsg)) return withoutMsg;
+  return /\/v\d+$/i.test(withoutMsg) ? `${withoutMsg}/models` : `${withoutMsg}/v1/models`;
+}
+
+interface NormalizedCustomModel {
+  id: string;
+  name?: string;
+  description?: string;
+  context_length?: number;
+  created?: number;
+}
+
+function extractCustomModelList(payload: unknown): NormalizedCustomModel[] {
+  const pick = (arr: unknown[]): NormalizedCustomModel[] =>
+    arr
+      .map((item): NormalizedCustomModel | null => {
+        if (typeof item === 'string') return { id: item };
+        if (!item || typeof item !== 'object') return null;
+        const m = item as Record<string, unknown>;
+        const id = String(m.id || m.model || m.name || '').trim();
+        if (!id) return null;
+        const name = typeof m.display_name === 'string'
+          ? m.display_name
+          : typeof m.name === 'string'
+          ? m.name
+          : undefined;
+        const ctx =
+          typeof m.context_length === 'number'
+            ? m.context_length
+            : typeof m.context_window === 'number'
+            ? m.context_window
+            : typeof m.max_context_length === 'number'
+            ? m.max_context_length
+            : undefined;
+        return {
+          id,
+          name,
+          description: typeof m.description === 'string' ? m.description : undefined,
+          context_length: ctx,
+          created: typeof m.created === 'number' ? m.created : undefined,
+        };
+      })
+      .filter((x): x is NormalizedCustomModel => Boolean(x));
+
+  if (Array.isArray(payload)) return pick(payload);
+  if (payload && typeof payload === 'object') {
+    const obj = payload as Record<string, unknown>;
+    if (Array.isArray(obj.data)) return pick(obj.data);
+    if (Array.isArray(obj.models)) return pick(obj.models);
+  }
+  return [];
+}
+
+interface OpenAiLikeMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string | null;
+  tool_call_id?: string;
+  tool_calls?: Array<{
+    id: string;
+    type: 'function';
+    function: { name: string; arguments: string };
+  }>;
+}
+
+interface OpenAiLikeTool {
+  type: 'function';
+  function: {
+    name: string;
+    description?: string;
+    parameters?: Record<string, unknown>;
+  };
+}
+
+function convertOpenAiToAnthropicPayload(body: Record<string, unknown>): Record<string, unknown> {
+  const rawMessages = Array.isArray(body.messages) ? (body.messages as OpenAiLikeMessage[]) : [];
+  const systemParts: string[] = [];
+  const anthMessages: Array<{ role: 'user' | 'assistant'; content: unknown }> = [];
+
+  const pushMessage = (role: 'user' | 'assistant', blocks: Array<Record<string, unknown>>) => {
+    if (blocks.length === 0) return;
+    const prev = anthMessages[anthMessages.length - 1];
+    if (prev && prev.role === role && Array.isArray(prev.content)) {
+      (prev.content as Array<Record<string, unknown>>).push(...blocks);
+    } else {
+      anthMessages.push({ role, content: blocks });
+    }
+  };
+
+  for (const m of rawMessages) {
+    if (m.role === 'system') {
+      if (m.content) systemParts.push(m.content);
+      continue;
+    }
+    if (m.role === 'user') {
+      pushMessage('user', [{ type: 'text', text: m.content || '' }]);
+      continue;
+    }
+    if (m.role === 'assistant') {
+      const blocks: Array<Record<string, unknown>> = [];
+      if (m.content) blocks.push({ type: 'text', text: m.content });
+      if (Array.isArray(m.tool_calls)) {
+        for (const tc of m.tool_calls) {
+          let parsedInput: Record<string, unknown> = {};
+          try {
+            const parsed = JSON.parse(tc.function.arguments || '{}');
+            if (parsed && typeof parsed === 'object') parsedInput = parsed as Record<string, unknown>;
+          } catch {
+            // keep empty object
+          }
+          blocks.push({
+            type: 'tool_use',
+            id: tc.id || `toolu_${Math.random().toString(36).slice(2, 10)}`,
+            name: tc.function.name,
+            input: parsedInput,
+          });
+        }
+      }
+      pushMessage('assistant', blocks.length > 0 ? blocks : [{ type: 'text', text: '' }]);
+      continue;
+    }
+    if (m.role === 'tool') {
+      pushMessage('user', [
+        {
+          type: 'tool_result',
+          tool_use_id: m.tool_call_id || 'tool_0',
+          content: m.content || '',
+        },
+      ]);
+    }
+  }
+
+  const out: Record<string, unknown> = {
+    model: body.model,
+    max_tokens: typeof body.max_tokens === 'number' && body.max_tokens > 0 ? body.max_tokens : 4096,
+    messages: anthMessages,
+    stream: Boolean(body.stream),
+  };
+  if (systemParts.length > 0) out.system = systemParts.join('\n\n');
+  if (typeof body.temperature === 'number') out.temperature = body.temperature;
+
+  if (Array.isArray(body.tools) && body.tools.length > 0) {
+    out.tools = (body.tools as OpenAiLikeTool[]).map((t) => ({
+      name: t.function.name,
+      description: t.function.description || '',
+      input_schema: t.function.parameters || { type: 'object', properties: {} },
+    }));
+  }
+  return out;
+}
+
+function buildCustomAuthHeaders(
+  protocol: 'openai' | 'anthropic',
+  apiKey: string,
+  extra: Record<string, string>
+): Record<string, string> {
+  const headers: Record<string, string> = { ...extra };
+  const hasAuthAlready = Object.keys(headers).some(
+    (k) => k.toLowerCase() === 'authorization' || k.toLowerCase() === 'x-api-key'
+  );
+  if (protocol === 'anthropic') {
+    if (apiKey && !hasAuthAlready) headers['x-api-key'] = apiKey;
+    if (!Object.keys(headers).some((k) => k.toLowerCase() === 'anthropic-version')) {
+      headers['anthropic-version'] = '2023-06-01';
+    }
+  } else if (apiKey && !hasAuthAlready) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+  return headers;
+}
+
+app.post('/api/custom/models', async (req: Request, res: Response) => {
+  const protocol = req.body?.protocol === 'anthropic' ? 'anthropic' : 'openai';
+  const apiKey = String(req.body?.apiKey || req.headers['x-custom-api-key'] || '').trim();
+  const customHeaders = sanitizeCustomHeaders(req.body?.customHeaders);
+
+  let baseUrl: string;
+  try {
+    baseUrl = validateCustomBaseUrl(req.body?.baseUrl);
+  } catch (err) {
+    return res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid Base URL' });
+  }
+
+  const targetUrl =
+    protocol === 'anthropic'
+      ? resolveCustomAnthropicUrl(baseUrl, 'models')
+      : resolveCustomOpenAiUrl(baseUrl, 'models');
+
+  try {
+    const upstream = await fetch(targetUrl, {
+      headers: buildCustomAuthHeaders(protocol, apiKey, customHeaders),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    if (!upstream.ok) {
+      const errText = await upstream.text().catch(() => '');
+      return res.status(upstream.status).json({
+        error: errText.slice(0, 300) || `Upstream HTTP ${upstream.status}`,
+      });
+    }
+
+    const json = await upstream.json();
+    const models = extractCustomModelList(json);
+    return res.json({ ok: true, data: models, endpoint: targetUrl });
+  } catch (err) {
+    const info = classifyNetworkError(err);
+    return res.status(503).json({
+      error: info.isNetworkBlocked
+        ? `Server egress to ${new URL(targetUrl).host} is restricted in this sandbox — try Direct Browser route or deploy to Vercel.`
+        : `Custom models fetch error: ${info.message}`,
+      code: info.isNetworkBlocked ? 'EGRESS_BLOCKED' : 'NETWORK_ERROR',
+    });
+  }
+});
+
+app.post('/api/custom/test', async (req: Request, res: Response) => {
+  const protocol = req.body?.protocol === 'anthropic' ? 'anthropic' : 'openai';
+  const apiKey = String(req.body?.apiKey || req.headers['x-custom-api-key'] || '').trim();
+  const defaultModel = String(req.body?.defaultModel || '').trim();
+  const customHeaders = sanitizeCustomHeaders(req.body?.customHeaders);
+
+  let baseUrl: string;
+  try {
+    baseUrl = validateCustomBaseUrl(req.body?.baseUrl);
+  } catch (err) {
+    return res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid Base URL' });
+  }
+
+  const startedAt = Date.now();
+  const modelsUrl =
+    protocol === 'anthropic'
+      ? resolveCustomAnthropicUrl(baseUrl, 'models')
+      : resolveCustomOpenAiUrl(baseUrl, 'models');
+  const authHeaders = buildCustomAuthHeaders(protocol, apiKey, customHeaders);
+
+  try {
+    const modelsRes = await fetch(modelsUrl, {
+      headers: authHeaders,
+      signal: AbortSignal.timeout(12000),
+    });
+
+    if (modelsRes.ok) {
+      const json = await modelsRes.json().catch(() => ({}));
+      const models = extractCustomModelList(json);
+      return res.json({
+        ok: true,
+        method: 'models',
+        latencyMs: Date.now() - startedAt,
+        modelCount: models.length,
+        models: models.slice(0, 100),
+        endpoint: modelsUrl,
+      });
+    }
+
+    // Some custom gateways omit /models (404/405); fall back to a minimal 1-token chat ping
+    if ((modelsRes.status === 404 || modelsRes.status === 405) && defaultModel) {
+      const chatUrl =
+        protocol === 'anthropic'
+          ? resolveCustomAnthropicUrl(baseUrl, 'messages')
+          : resolveCustomOpenAiUrl(baseUrl, 'chat');
+      const pingBody =
+        protocol === 'anthropic'
+          ? {
+              model: defaultModel,
+              max_tokens: 4,
+              messages: [{ role: 'user', content: 'Hi' }],
+            }
+          : {
+              model: defaultModel,
+              max_tokens: 4,
+              messages: [{ role: 'user', content: 'Hi' }],
+              stream: false,
+            };
+
+      const chatRes = await fetch(chatUrl, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify(pingBody),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (chatRes.ok) {
+        return res.json({
+          ok: true,
+          method: 'chat-ping',
+          latencyMs: Date.now() - startedAt,
+          modelCount: 1,
+          models: [{ id: defaultModel }],
+          endpoint: chatUrl,
+        });
+      }
+
+      const chatErr = await chatRes.text().catch(() => '');
+      return res.status(chatRes.status).json({
+        error: chatErr.slice(0, 300) || `HTTP ${chatRes.status}`,
+      });
+    }
+
+    const errText = await modelsRes.text().catch(() => '');
+    return res.status(modelsRes.status).json({
+      error: errText.slice(0, 300) || `HTTP ${modelsRes.status}`,
+    });
+  } catch (err) {
+    const info = classifyNetworkError(err);
+    return res.status(503).json({
+      error: info.isNetworkBlocked
+        ? `Server egress to ${new URL(modelsUrl).host} is restricted in this sandbox — works via Direct Browser route or on Vercel.`
+        : `Connection failed: ${info.message}`,
+      code: info.isNetworkBlocked ? 'EGRESS_BLOCKED' : 'NETWORK_ERROR',
+    });
+  }
+});
+
+app.post('/api/custom/chat', async (req: Request, res: Response) => {
+  const protocol = req.body?.protocol === 'anthropic' ? 'anthropic' : 'openai';
+  const apiKey = String(req.body?.apiKey || req.headers['x-custom-api-key'] || '').trim();
+  const customHeaders = sanitizeCustomHeaders(req.body?.customHeaders);
+
+  let baseUrl: string;
+  try {
+    baseUrl = validateCustomBaseUrl(req.body?.baseUrl);
+  } catch (err) {
+    return res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid Base URL' });
+  }
+
+  const {
+    baseUrl: _b,
+    apiKey: _k,
+    protocol: _p,
+    customHeaders: _h,
+    ...chatPayload
+  } = (req.body || {}) as Record<string, unknown>;
+
+  const authHeaders = {
+    ...buildCustomAuthHeaders(protocol, apiKey, customHeaders),
+    'Content-Type': 'application/json',
+  };
+
+  try {
+    if (protocol === 'anthropic') {
+      const targetUrl = resolveCustomAnthropicUrl(baseUrl, 'messages');
+      const anthBody = convertOpenAiToAnthropicPayload(chatPayload);
+      let upstream = await fetch(targetUrl, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify(anthBody),
+      });
+
+      if ((upstream.status === 400 || upstream.status === 422) && 'tools' in anthBody) {
+        const { tools: _t, ...noToolsBody } = anthBody;
+        upstream = await fetch(targetUrl, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify(noToolsBody),
+        });
+      }
+
+      if (!upstream.ok) {
+        const errText = await upstream.text().catch(() => '');
+        return res.status(upstream.status).send(errText);
+      }
+
+      if (anthBody.stream && upstream.body) {
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+        res.flushHeaders?.();
+
+        const reader = upstream.body.getReader();
+        const decoder = new TextDecoder();
+        let sseBuf = '';
+        let toolCounter = 0;
+        const blockIdxToToolIdx = new Map<number, number>();
+
+        const emitDelta = (delta: Record<string, unknown>) => {
+          res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta }] })}\n\n`);
+        };
+
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            sseBuf += decoder.decode(value, { stream: true });
+            const lines = sseBuf.split('\n');
+            sseBuf = lines.pop() || '';
+            for (const rawLine of lines) {
+              const line = rawLine.trim();
+              if (!line.startsWith('data:')) continue;
+              const dataStr = line.slice(5).trim();
+              if (!dataStr || dataStr === '[DONE]') continue;
+              let ev: Record<string, unknown>;
+              try {
+                ev = JSON.parse(dataStr) as Record<string, unknown>;
+              } catch {
+                continue;
+              }
+              const evType = ev.type;
+              if (evType === 'content_block_start') {
+                const block = ev.content_block as Record<string, unknown> | undefined;
+                const bIdx = typeof ev.index === 'number' ? ev.index : 0;
+                if (block?.type === 'tool_use') {
+                  const tIdx = toolCounter++;
+                  blockIdxToToolIdx.set(bIdx, tIdx);
+                  emitDelta({
+                    tool_calls: [
+                      {
+                        index: tIdx,
+                        id: String(block.id || `tool_${tIdx}`),
+                        type: 'function',
+                        function: { name: String(block.name || ''), arguments: '' },
+                      },
+                    ],
+                  });
+                }
+              } else if (evType === 'content_block_delta') {
+                const delta = ev.delta as Record<string, unknown> | undefined;
+                const bIdx = typeof ev.index === 'number' ? ev.index : 0;
+                if (delta?.type === 'text_delta' && typeof delta.text === 'string') {
+                  emitDelta({ content: delta.text });
+                } else if (delta?.type === 'thinking_delta' && typeof delta.thinking === 'string') {
+                  emitDelta({ reasoning: delta.thinking });
+                } else if (
+                  delta?.type === 'input_json_delta' &&
+                  typeof delta.partial_json === 'string'
+                ) {
+                  const tIdx = blockIdxToToolIdx.get(bIdx) ?? 0;
+                  emitDelta({
+                    tool_calls: [
+                      {
+                        index: tIdx,
+                        function: { arguments: delta.partial_json },
+                      },
+                    ],
+                  });
+                }
+              }
+            }
+          }
+          res.write('data: [DONE]\n\n');
+        } finally {
+          res.end();
+        }
+        return;
+      }
+
+      // Non-streaming Anthropic JSON -> OpenAI JSON shape
+      const anthJson = (await upstream.json()) as {
+        content?: Array<Record<string, unknown>>;
+      };
+      const blocks = Array.isArray(anthJson.content) ? anthJson.content : [];
+      const textParts: string[] = [];
+      const reasoningParts: string[] = [];
+      const toolCalls: Array<{
+        id: string;
+        type: 'function';
+        function: { name: string; arguments: string };
+      }> = [];
+      for (const b of blocks) {
+        if (b.type === 'text' && typeof b.text === 'string') textParts.push(b.text);
+        else if (b.type === 'thinking' && typeof b.thinking === 'string') reasoningParts.push(b.thinking);
+        else if (b.type === 'tool_use') {
+          toolCalls.push({
+            id: String(b.id || `tool_${toolCalls.length}`),
+            type: 'function',
+            function: {
+              name: String(b.name || ''),
+              arguments: JSON.stringify(b.input || {}),
+            },
+          });
+        }
+      }
+      return res.json({
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: textParts.join(''),
+              reasoning: reasoningParts.join(''),
+              ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+            },
+          },
+        ],
+      });
+    }
+
+    // OpenAI-compatible custom endpoint
+    const targetUrl = resolveCustomOpenAiUrl(baseUrl, 'chat');
+    let upstream = await fetch(targetUrl, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify(chatPayload),
+    });
+
+    // Clean retry without tools if the custom OpenAI-compatible endpoint rejects function schemas
+    if ((upstream.status === 400 || upstream.status === 422) && 'tools' in chatPayload) {
+      const { tools: _t, tool_choice: _tc, ...noToolsPayload } = chatPayload;
+      upstream = await fetch(targetUrl, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify(noToolsPayload),
+      });
+    }
+
+    if (!upstream.ok) {
+      const errText = await upstream.text().catch(() => '');
+      return res.status(upstream.status).send(errText);
+    }
+
+    if (chatPayload.stream && upstream.body) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+      const reader = upstream.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          res.write(Buffer.from(value));
+        }
+      } finally {
+        res.end();
+      }
+      return;
+    }
+
+    const json = await upstream.json();
+    return res.json(json);
+  } catch (err) {
+    const info = classifyNetworkError(err);
+    return res.status(503).json({
+      error: info.isNetworkBlocked
+        ? `Server egress to ${new URL(baseUrl).host} is restricted in this sandbox — try Direct Browser route or Vercel deployment.`
+        : `Custom provider error: ${info.message}`,
+      code: info.isNetworkBlocked ? 'EGRESS_BLOCKED' : 'NETWORK_ERROR',
+    });
+  }
+});

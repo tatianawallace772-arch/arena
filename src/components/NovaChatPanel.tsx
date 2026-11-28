@@ -14,6 +14,8 @@ import {
   MessageSquarePlus,
   Mic,
   MicOff,
+  Plug,
+  Plus,
   Radar,
   RefreshCw,
   Repeat2,
@@ -29,14 +31,17 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  buildCustomProviderModelOptions,
   CURATED_OPENROUTER_MODELS,
+  fetchLiveCustomProviderModels,
   fetchLiveInceptionModels,
   fetchLiveNvidiaModels,
   fetchLiveOpenRouterModels,
   formatContextLength,
   getAiBackendForModel,
+  getDisplayModelSlug,
   mergeCuratedWithLiveModels,
-  stripNvidiaPrefix,
+  parseCustomModelId,
 } from '../lib/openrouter';
 import type {
   ChatMessage,
@@ -75,7 +80,9 @@ interface NovaChatPanelProps {
     attachments: { activeFile: boolean; selection: boolean; terminal: boolean; tree: boolean }
   ) => void;
   onStopGeneration: () => void;
-  onOpenSettings: (tab: 'inception' | 'nvidia' | 'openrouter' | 'fish' | 'editor' | 'workspace') => void;
+  onOpenSettings: (
+    tab: 'inception' | 'nvidia' | 'openrouter' | 'custom' | 'fish' | 'editor' | 'workspace'
+  ) => void;
   onSpeakText: (text: string) => void;
   onStopSpeech: () => void;
   onInsertCode: (code: string) => void;
@@ -87,6 +94,7 @@ type ModelFilterTab =
   | 'all'
   | 'inception'
   | 'nvidia'
+  | 'custom'
   | 'stealth'
   | 'recursive'
   | 'frontier'
@@ -99,6 +107,7 @@ const MODEL_FILTER_TABS: Array<{ id: ModelFilterTab; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'inception', label: 'Inception' },
   { id: 'nvidia', label: 'NVIDIA NIM' },
+  { id: 'custom', label: 'Custom' },
   { id: 'stealth', label: 'Stealth' },
   { id: 'recursive', label: 'Recursive' },
   { id: 'frontier', label: 'Frontier' },
@@ -196,20 +205,53 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [modelMenuOpen]);
 
+  const [liveCustomModels, setLiveCustomModels] = useState<OpenRouterModelOption[]>([]);
+
+  const configuredCustomModels = useMemo(
+    () => buildCustomProviderModelOptions(settings.customProviders || []),
+    [settings.customProviders]
+  );
+
+  const combinedAllModels = useMemo(() => {
+    const enabledProviderIds = new Set(
+      (settings.customProviders || []).filter((p) => p.enabled).map((p) => p.id)
+    );
+    const activeLiveCustom = liveCustomModels.filter(
+      (m) => m.customProviderId && enabledProviderIds.has(m.customProviderId)
+    );
+    const seen = new Set<string>();
+    const mergedCustom: OpenRouterModelOption[] = [];
+    for (const m of [...configuredCustomModels, ...activeLiveCustom]) {
+      if (!seen.has(m.id)) {
+        seen.add(m.id);
+        mergedCustom.push(m);
+      }
+    }
+    const baseNonCustom = allModels.filter((m) => !m.isCustom);
+    return [...baseNonCustom, ...mergedCustom];
+  }, [allModels, configuredCustomModels, liveCustomModels, settings.customProviders]);
+
   const loadLiveModels = useCallback(async () => {
     setLoadingModels(true);
     try {
-      const [orRes, incRes, nvRes] = await Promise.allSettled([
+      const enabledCustom = (settings.customProviders || []).filter((p) => p.enabled && p.baseUrl);
+      const [orRes, incRes, nvRes, ...customResults] = await Promise.allSettled([
         fetchLiveOpenRouterModels(settings.openRouterKey, settings.openRouterBaseUrl),
         fetchLiveInceptionModels(settings.inceptionKey, settings.inceptionBaseUrl),
         fetchLiveNvidiaModels(settings.nvidiaApiKey, settings.nvidiaBaseUrl),
+        ...enabledCustom.map((p) => fetchLiveCustomProviderModels(p)),
       ]);
       const liveOr = orRes.status === 'fulfilled' ? orRes.value : [];
       const liveInc = incRes.status === 'fulfilled' ? incRes.value : [];
       const liveNv = nvRes.status === 'fulfilled' ? nvRes.value : [];
+      const fetchedCustom = customResults.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+      setLiveCustomModels(fetchedCustom);
+
       if (liveOr.length > 0 || liveInc.length > 0 || liveNv.length > 0) {
         setAllModels(mergeCuratedWithLiveModels(liveOr, liveInc, liveNv));
-        setLiveSyncedCount(liveOr.length + liveInc.length + liveNv.length);
+        setLiveSyncedCount(liveOr.length + liveInc.length + liveNv.length + fetchedCustom.length);
+      } else if (fetchedCustom.length > 0) {
+        setLiveSyncedCount(fetchedCustom.length);
       }
     } catch {
       // Keep curated late-2026 catalog if offline/blocked
@@ -223,45 +265,55 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
     settings.inceptionBaseUrl,
     settings.nvidiaApiKey,
     settings.nvidiaBaseUrl,
+    settings.customProviders,
   ]);
 
-  // Silently sync live OpenRouter + Inception Labs + NVIDIA NIM catalogs on mount
+  // Silently sync live OpenRouter + Inception Labs + NVIDIA NIM + Custom catalogs on mount
   useEffect(() => {
     void loadLiveModels();
   }, [loadLiveModels]);
 
   const liveActiveStealthModels = useMemo(
-    () => allModels.filter((m) => m.isStealth && m.isLiveDiscovered),
-    [allModels]
+    () => combinedAllModels.filter((m) => m.isStealth && m.isLiveDiscovered),
+    [combinedAllModels]
+  );
+
+  const customModelsCount = useMemo(
+    () => combinedAllModels.filter((m) => m.isCustom || m.apiBackend === 'custom').length,
+    [combinedAllModels]
   );
 
   const filteredModels = useMemo(() => {
     const q = modelSearch.trim().toLowerCase();
-    let list = allModels;
+    let list = combinedAllModels;
 
     if (modelFilter === 'inception') {
-      list = allModels.filter((m) => m.isInception || m.apiBackend === 'inception' || m.category === 'inception');
+      list = combinedAllModels.filter((m) => m.isInception || m.apiBackend === 'inception' || m.category === 'inception');
     } else if (modelFilter === 'nvidia') {
-      list = allModels.filter((m) => m.isNvidia || m.apiBackend === 'nvidia' || m.category === 'nvidia');
+      list = combinedAllModels.filter((m) => m.isNvidia || m.apiBackend === 'nvidia' || m.category === 'nvidia');
+    } else if (modelFilter === 'custom') {
+      list = combinedAllModels.filter((m) => m.isCustom || m.apiBackend === 'custom' || m.category === 'custom');
     } else if (modelFilter === 'stealth') {
-      list = allModels.filter((m) => m.isStealth || m.category === 'stealth');
+      list = combinedAllModels.filter((m) => m.isStealth || m.category === 'stealth');
     } else if (modelFilter === 'recursive') {
-      list = allModels.filter((m) => m.isRecursive || m.category === 'recursive');
+      list = combinedAllModels.filter((m) => m.isRecursive || m.category === 'recursive');
     } else if (modelFilter === 'frontier') {
-      list = allModels.filter((m) => m.category === 'frontier');
+      list = combinedAllModels.filter((m) => m.category === 'frontier');
     } else if (modelFilter === 'coding') {
-      list = allModels.filter((m) => m.category === 'coding' || m.isRecursive || m.isInception || m.isNvidia);
+      list = combinedAllModels.filter(
+        (m) => m.category === 'coding' || m.isRecursive || m.isInception || m.isNvidia || m.isCustom
+      );
     } else if (modelFilter === 'free') {
-      list = allModels.filter((m) => m.free);
+      list = combinedAllModels.filter((m) => m.free);
     } else if (modelFilter === 'router') {
-      list = allModels.filter((m) => m.category === 'router');
+      list = combinedAllModels.filter((m) => m.category === 'router');
     } else if (modelFilter === 'newest') {
-      list = [...allModels]
+      list = [...combinedAllModels]
         .filter((m) => (m.created || 0) > 0 || m.isLiveDiscovered)
         .sort((a, b) => (b.created || 0) - (a.created || 0));
       if (list.length === 0) {
-        list = allModels.filter(
-          (m) => m.tag?.includes('NOV') || m.isInception || m.isNvidia || m.isRecursive || m.isStealth
+        list = combinedAllModels.filter(
+          (m) => m.tag?.includes('NOV') || m.isInception || m.isNvidia || m.isCustom || m.isRecursive || m.isStealth
         );
       }
     }
@@ -277,14 +329,27 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
           (m.tag || '').toLowerCase().includes(q)
       )
       .slice(0, 100);
-  }, [allModels, modelSearch, modelFilter]);
+  }, [combinedAllModels, modelSearch, modelFilter]);
 
-  const currentModelInfo =
-    allModels.find((m) => m.id === settings.selectedModel) || {
+  const currentModelInfo = useMemo(() => {
+    const found = combinedAllModels.find((m) => m.id === settings.selectedModel);
+    if (found) return found;
+    const custom = parseCustomModelId(settings.selectedModel);
+    if (custom) {
+      const prov = (settings.customProviders || []).find((p) => p.id === custom.providerId);
+      return {
+        id: settings.selectedModel,
+        name: custom.modelId.split('/').pop() || custom.modelId,
+        provider: prov?.name || custom.providerId,
+        isCustom: true,
+      } as OpenRouterModelOption;
+    }
+    return {
       id: settings.selectedModel,
-      name: settings.selectedModel.split('/').pop() || settings.selectedModel,
+      name: getDisplayModelSlug(settings.selectedModel).split('/').pop() || settings.selectedModel,
       provider: settings.selectedModel.split('/')[0] || 'OpenRouter',
-    };
+    } as OpenRouterModelOption;
+  }, [combinedAllModels, settings.selectedModel, settings.customProviders]);
 
   const toggleVoiceInput = () => {
     if (listening && recRef.current) {
@@ -349,6 +414,7 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
   const getTagClass = (m: OpenRouterModelOption) => {
     if (m.isInception || m.apiBackend === 'inception') return 'model-tag inception';
     if (m.isNvidia || m.apiBackend === 'nvidia') return 'model-tag nvidia';
+    if (m.isCustom || m.apiBackend === 'custom') return 'model-tag custom';
     if (m.isStealth && m.isLiveDiscovered) return 'model-tag stealth-live';
     if (m.isStealth) return 'model-tag stealth';
     if (m.isRecursive) return 'model-tag recursive';
@@ -357,10 +423,13 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
     return 'model-tag';
   };
 
-  const activeBackend = getAiBackendForModel(settings.selectedModel, allModels);
+  const activeBackend = getAiBackendForModel(settings.selectedModel, combinedAllModels);
   const isInceptionActive = activeBackend === 'inception';
   const isNvidiaActive = activeBackend === 'nvidia';
-  const hasActiveBackendKey = isInceptionActive
+  const isCustomActive = activeBackend === 'custom';
+  const hasActiveBackendKey = isCustomActive
+    ? true
+    : isInceptionActive
     ? Boolean(settings.inceptionKey.trim() || inceptionStatus?.configured)
     : isNvidiaActive
     ? Boolean(settings.nvidiaApiKey.trim() || nvidiaStatus?.configured)
@@ -382,7 +451,9 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
                   className="chat-avatar-tiny"
                 />
                 <span>Nova</span>
-                {msg.model && <span className="chat-model-chip">{msg.model.split('/').pop()}</span>}
+                {msg.model && (
+                  <span className="chat-model-chip">{getDisplayModelSlug(msg.model).split('/').pop()}</span>
+                )}
               </>
             )}
           </div>
@@ -534,19 +605,27 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
           </div>
         </div>
 
-        {/* Unified Inception Labs + NVIDIA NIM + OpenRouter Model Picker */}
+        {/* Unified Inception Labs + NVIDIA NIM + Custom + OpenRouter Model Picker */}
         <div className="model-picker-wrap" ref={modelPickerRef}>
           <button
             className="model-picker-trigger"
             onClick={() => setModelMenuOpen((v) => !v)}
             title={`Selected AI model (${
-              isInceptionActive ? 'Inception Labs' : isNvidiaActive ? 'NVIDIA NIM' : 'OpenRouter'
-            }): ${stripNvidiaPrefix(settings.selectedModel)}`}
+              isCustomActive
+                ? currentModelInfo.provider
+                : isInceptionActive
+                ? 'Inception Labs'
+                : isNvidiaActive
+                ? 'NVIDIA NIM'
+                : 'OpenRouter'
+            }): ${getDisplayModelSlug(settings.selectedModel)}`}
           >
             {isInceptionActive ? (
               <Zap size={13} className="inception-ico" />
             ) : isNvidiaActive ? (
               <Cpu size={13} className="nvidia-ico" />
+            ) : isCustomActive ? (
+              <Plug size={13} className="custom-ico" />
             ) : currentModelInfo.isStealth ? (
               <EyeOff size={13} className="stealth-ico" />
             ) : currentModelInfo.isRecursive ? (
@@ -569,10 +648,20 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
           <button
             className="icon-btn"
             onClick={() =>
-              onOpenSettings(isInceptionActive ? 'inception' : isNvidiaActive ? 'nvidia' : 'openrouter')
+              onOpenSettings(
+                isCustomActive
+                  ? 'custom'
+                  : isInceptionActive
+                  ? 'inception'
+                  : isNvidiaActive
+                  ? 'nvidia'
+                  : 'openrouter'
+              )
             }
             title={
-              isInceptionActive
+              isCustomActive
+                ? 'Manage Custom AI Providers'
+                : isInceptionActive
                 ? 'Inception Labs API & Reasoning Settings'
                 : isNvidiaActive
                 ? 'NVIDIA NIM API & Auto Base URL Settings'
@@ -618,9 +707,39 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
                     {t.id === 'stealth' && liveActiveStealthModels.length > 0 && (
                       <span className="stealth-count-dot">{liveActiveStealthModels.length}</span>
                     )}
+                    {t.id === 'custom' && customModelsCount > 0 && (
+                      <span className="custom-count-dot">{customModelsCount}</span>
+                    )}
                   </button>
                 ))}
               </div>
+
+              {/* Custom Providers Quick-Manage Banner */}
+              {modelFilter === 'custom' && (
+                <div className="custom-picker-banner">
+                  <Plug size={13} className="custom-ico" />
+                  <div className="stealth-radar-copy">
+                    <strong>
+                      {(settings.customProviders || []).length > 0
+                        ? `${(settings.customProviders || []).filter((p) => p.enabled).length} Custom Provider(s) Active`
+                        : 'Add Any Custom AI Provider'}
+                    </strong>
+                    <span>
+                      OpenAI-compatible (OpenAI, Gemini, Groq, xAI, DeepSeek, Ollama, LM Studio, vLLM) or Anthropic API.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="mini-action-btn"
+                    onClick={() => {
+                      setModelMenuOpen(false);
+                      onOpenSettings('custom');
+                    }}
+                  >
+                    <Plus size={11} /> Manage
+                  </button>
+                </div>
+              )}
 
               {/* Stealth Radar / Sync Telemetry Bar */}
               {modelFilter === 'stealth' && (
@@ -701,7 +820,7 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
                         </div>
                         {m.description && <div className="model-opt-desc">{m.description}</div>}
                         <div className="model-opt-foot">
-                          <span className="model-opt-id">{stripNvidiaPrefix(m.id)}</span>
+                          <span className="model-opt-id">{getDisplayModelSlug(m.id)}</span>
                           <span className="model-opt-specs">
                             {ctxLabel && <span>{ctxLabel}</span>}
                             {m.pricingLabel && <span className={m.free ? 'spec-free' : ''}>{m.pricingLabel}</span>}

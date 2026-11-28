@@ -2,36 +2,53 @@ import React, { useState } from 'react';
 import {
   CheckCircle2,
   Cpu,
+  Download,
+  Edit3,
   Eye,
   EyeOff,
   FolderCog,
   KeyRound,
   Palette,
+  Plug,
+  Plus,
   RefreshCw,
+  Trash2,
   Volume2,
   X,
   Zap,
 } from 'lucide-react';
 import { resetStarterWorkspace } from '../lib/api';
 import {
+  CUSTOM_PROVIDER_PRESETS,
+  DEFAULT_AI_MODEL,
   DEFAULT_NVIDIA_MODEL,
+  fetchLiveCustomProviderModels,
   fetchLiveInceptionModels,
   fetchLiveNvidiaModels,
   fetchLiveOpenRouterModels,
+  makeCustomModelId,
+  parseCustomModelId,
   resolveNvidiaBaseUrl,
+  testCustomProviderConnection,
+  type CustomProviderPreset,
 } from '../lib/openrouter';
 import type {
+  CustomAiProvider,
+  CustomProviderProtocol,
   FishStatusData,
   IdeSettings,
   InceptionReasoningEffort,
   InceptionStatusData,
   NvidiaStatusData,
+  OpenRouterRoute,
   ThemeId,
 } from '../types';
 
+export type SettingsTabId = 'inception' | 'nvidia' | 'openrouter' | 'custom' | 'fish' | 'editor' | 'workspace';
+
 interface SettingsModalProps {
   open: boolean;
-  initialTab: 'inception' | 'nvidia' | 'openrouter' | 'fish' | 'editor' | 'workspace';
+  initialTab: SettingsTabId;
   settings: IdeSettings;
   fishStatus: FishStatusData | null;
   inceptionStatus: InceptionStatusData | null;
@@ -42,6 +59,75 @@ interface SettingsModalProps {
   onTestFishVoice: () => void;
   onWorkspaceReset: () => void;
   onNotify: (kind: 'info' | 'success' | 'warn' | 'error', title: string, detail?: string) => void;
+}
+
+interface CustomProviderDraft {
+  id: string;
+  name: string;
+  protocol: CustomProviderProtocol;
+  baseUrl: string;
+  apiKey: string;
+  defaultModel: string;
+  modelsText: string;
+  headersText: string;
+  route: OpenRouterRoute;
+  enabled: boolean;
+}
+
+function parseHeadersText(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const idx = trimmed.indexOf(':');
+    if (idx <= 0) continue;
+    const k = trimmed.slice(0, idx).trim();
+    const v = trimmed.slice(idx + 1).trim();
+    if (k && v) out[k] = v;
+  }
+  return out;
+}
+
+function formatHeadersText(headers?: Record<string, string>): string {
+  if (!headers) return '';
+  return Object.entries(headers)
+    .map(([k, v]) => `${k}: ${v}`)
+    .join('\n');
+}
+
+function parseModelsText(text: string): string[] {
+  return Array.from(
+    new Set(
+      text
+        .split(/[\n,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    )
+  );
+}
+
+function slugifyProviderId(name: string): string {
+  const base = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 28);
+  return base || `custom-${Date.now().toString(36)}`;
+}
+
+function createEmptyDraft(): CustomProviderDraft {
+  return {
+    id: '',
+    name: '',
+    protocol: 'openai',
+    baseUrl: '',
+    apiKey: '',
+    defaultModel: '',
+    modelsText: '',
+    headersText: '',
+    route: 'auto',
+    enabled: true,
+  };
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -58,17 +144,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onWorkspaceReset,
   onNotify,
 }) => {
-  const [tab, setTab] = useState(initialTab);
+  const [tab, setTab] = useState<SettingsTabId>(initialTab);
   const [showOrKey, setShowOrKey] = useState(false);
   const [showIncKey, setShowIncKey] = useState(false);
   const [showNvKey, setShowNvKey] = useState(false);
   const [showFishKey, setShowFishKey] = useState(false);
+  const [showCustomKey, setShowCustomKey] = useState(false);
   const [testingOr, setTestingOr] = useState(false);
   const [orTestMsg, setOrTestMsg] = useState<string | null>(null);
   const [testingInc, setTestingInc] = useState(false);
   const [incTestMsg, setIncTestMsg] = useState<string | null>(null);
   const [testingNv, setTestingNv] = useState(false);
   const [nvTestMsg, setNvTestMsg] = useState<string | null>(null);
+
+  // Custom AI Provider editor state
+  const [draft, setDraft] = useState<CustomProviderDraft>(createEmptyDraft);
+  const [editingCustomId, setEditingCustomId] = useState<string | null>(null);
+  const [showCustomForm, setShowCustomForm] = useState(false);
+  const [testingCustom, setTestingCustom] = useState(false);
+  const [fetchingCustomModels, setFetchingCustomModels] = useState(false);
+  const [customTestMsg, setCustomTestMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [cardTestStatus, setCardTestStatus] = useState<Record<string, { kind: 'loading' | 'ok' | 'err'; text: string }>>({});
 
   React.useEffect(() => {
     setTab(initialTab);
@@ -124,6 +220,226 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const draftToProvider = (d: CustomProviderDraft): CustomAiProvider => {
+    const existingIds = new Set(settings.customProviders.map((p) => p.id));
+    let id = d.id.trim();
+    if (!id) {
+      const base = slugifyProviderId(d.name || 'custom');
+      id = existingIds.has(base) ? `${base}-${Date.now().toString(36).slice(-4)}` : base;
+    }
+    const parsedModels = parseModelsText(d.modelsText);
+    const defaultModel = d.defaultModel.trim() || parsedModels[0] || '';
+    const models = Array.from(new Set([defaultModel, ...parsedModels].filter(Boolean)));
+    const headers = parseHeadersText(d.headersText);
+    return {
+      id,
+      name: d.name.trim() || id,
+      protocol: d.protocol,
+      baseUrl: d.baseUrl.trim().replace(/\/+$/, ''),
+      apiKey: d.apiKey.trim(),
+      defaultModel,
+      models,
+      customHeaders: Object.keys(headers).length > 0 ? headers : undefined,
+      route: d.route,
+      enabled: d.enabled,
+    };
+  };
+
+  const applyCustomPreset = (preset: CustomProviderPreset) => {
+    setEditingCustomId(null);
+    setCustomTestMsg(null);
+    setDraft({
+      id: '',
+      name: preset.name,
+      protocol: preset.protocol,
+      baseUrl: preset.baseUrl,
+      apiKey: '',
+      defaultModel: preset.defaultModel,
+      modelsText: preset.models.join(', '),
+      headersText: '',
+      route: preset.route || 'auto',
+      enabled: true,
+    });
+    setShowCustomForm(true);
+  };
+
+  const openEditCustom = (provider: CustomAiProvider) => {
+    setEditingCustomId(provider.id);
+    setCustomTestMsg(null);
+    setDraft({
+      id: provider.id,
+      name: provider.name,
+      protocol: provider.protocol,
+      baseUrl: provider.baseUrl,
+      apiKey: provider.apiKey,
+      defaultModel: provider.defaultModel,
+      modelsText: (provider.models || []).join(', '),
+      headersText: formatHeadersText(provider.customHeaders),
+      route: provider.route || 'auto',
+      enabled: provider.enabled,
+    });
+    setShowCustomForm(true);
+  };
+
+  const saveCustomDraft = (activateNow: boolean) => {
+    if (!draft.name.trim()) {
+      setCustomTestMsg({ kind: 'err', text: 'Please enter a Provider Name.' });
+      return;
+    }
+    if (!draft.baseUrl.trim() || !/^https?:\/\//i.test(draft.baseUrl.trim())) {
+      setCustomTestMsg({ kind: 'err', text: 'Base URL must start with http:// or https://' });
+      return;
+    }
+    const built = draftToProvider(draft);
+    if (!built.defaultModel) {
+      setCustomTestMsg({
+        kind: 'err',
+        text: 'Enter a Default Model ID (or click Fetch Models to auto-detect).',
+      });
+      return;
+    }
+
+    const nextList = editingCustomId
+      ? settings.customProviders.map((p) => (p.id === editingCustomId ? built : p))
+      : [...settings.customProviders, built];
+
+    const patch: Partial<IdeSettings> = { customProviders: nextList };
+    if (activateNow && built.enabled && built.defaultModel) {
+      patch.selectedModel = makeCustomModelId(built.id, built.defaultModel);
+    }
+    onUpdateSettings(patch);
+    setShowCustomForm(false);
+    setEditingCustomId(null);
+    setCustomTestMsg(null);
+    onNotify(
+      'success',
+      editingCustomId ? `Updated ${built.name}` : `Added ${built.name}`,
+      activateNow ? `Switched active model to ${built.defaultModel}` : `${built.models.length} model(s) ready`
+    );
+  };
+
+  const deleteCustomProvider = (id: string) => {
+    const target = settings.customProviders.find((p) => p.id === id);
+    const nextList = settings.customProviders.filter((p) => p.id !== id);
+    const parsedActive = parseCustomModelId(settings.selectedModel);
+    const patch: Partial<IdeSettings> = { customProviders: nextList };
+    if (parsedActive?.providerId === id) {
+      patch.selectedModel = DEFAULT_AI_MODEL;
+    }
+    onUpdateSettings(patch);
+    if (editingCustomId === id) {
+      setShowCustomForm(false);
+      setEditingCustomId(null);
+    }
+    onNotify('info', `Removed ${target?.name || id}`);
+  };
+
+  const toggleCustomEnabled = (id: string) => {
+    const nextList = settings.customProviders.map((p) =>
+      p.id === id ? { ...p, enabled: !p.enabled } : p
+    );
+    onUpdateSettings({ customProviders: nextList });
+  };
+
+  const handleTestDraft = async () => {
+    if (!draft.baseUrl.trim()) {
+      setCustomTestMsg({ kind: 'err', text: 'Enter a Base URL first.' });
+      return;
+    }
+    setTestingCustom(true);
+    setCustomTestMsg(null);
+    try {
+      const candidate = draftToProvider(draft);
+      const res = await testCustomProviderConnection(candidate);
+      if (res.models.length > 0) {
+        const mergedModels = Array.from(
+          new Set([...parseModelsText(draft.modelsText), ...res.models.slice(0, 60)])
+        );
+        setDraft((prev) => ({
+          ...prev,
+          defaultModel: prev.defaultModel.trim() || res.models[0] || '',
+          modelsText: mergedModels.join(', '),
+        }));
+      }
+      setCustomTestMsg({
+        kind: 'ok',
+        text: `Connected (${res.latencyMs}ms) · ${res.modelCount} model(s) via ${res.method}`,
+      });
+    } catch (err) {
+      setCustomTestMsg({
+        kind: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTestingCustom(false);
+    }
+  };
+
+  const handleFetchDraftModels = async () => {
+    if (!draft.baseUrl.trim()) {
+      setCustomTestMsg({ kind: 'err', text: 'Enter a Base URL first.' });
+      return;
+    }
+    setFetchingCustomModels(true);
+    setCustomTestMsg(null);
+    try {
+      const candidate = draftToProvider(draft);
+      const list = await fetchLiveCustomProviderModels(candidate);
+      const ids = list.map((m) => parseCustomModelId(m.id)?.modelId || m.id).filter(Boolean);
+      if (ids.length === 0) {
+        setCustomTestMsg({
+          kind: 'err',
+          text: 'Endpoint connected but returned 0 models — enter model IDs manually.',
+        });
+      } else {
+        setDraft((prev) => ({
+          ...prev,
+          defaultModel: prev.defaultModel.trim() || ids[0],
+          modelsText: ids.slice(0, 80).join(', '),
+        }));
+        setCustomTestMsg({
+          kind: 'ok',
+          text: `Fetched ${ids.length} live model(s)!`,
+        });
+      }
+    } catch (err) {
+      setCustomTestMsg({
+        kind: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setFetchingCustomModels(false);
+    }
+  };
+
+  const handleTestSavedCard = async (provider: CustomAiProvider) => {
+    setCardTestStatus((prev) => ({ ...prev, [provider.id]: { kind: 'loading', text: 'Testing…' } }));
+    try {
+      const res = await testCustomProviderConnection(provider);
+      // Merge newly discovered live models into the saved provider cleanly
+      if (res.models.length > 0) {
+        const merged = Array.from(new Set([provider.defaultModel, ...(provider.models || []), ...res.models.slice(0, 60)].filter(Boolean)));
+        onUpdateSettings({
+          customProviders: settings.customProviders.map((p) =>
+            p.id === provider.id ? { ...p, models: merged } : p
+          ),
+        });
+      }
+      setCardTestStatus((prev) => ({
+        ...prev,
+        [provider.id]: { kind: 'ok', text: `OK (${res.latencyMs}ms · ${res.modelCount} models)` },
+      }));
+    } catch (err) {
+      setCardTestStatus((prev) => ({
+        ...prev,
+        [provider.id]: {
+          kind: 'err',
+          text: err instanceof Error ? err.message.slice(0, 90) : String(err),
+        },
+      }));
+    }
+  };
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-dialog settings-dialog" onClick={(e) => e.stopPropagation()}>
@@ -132,7 +448,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <img src="/nova/nova-idle.png" alt="Nova" className="modal-nova-ico" />
             <div>
               <h2>Gingerbread Starr Nova IDE Settings</h2>
-              <p>Configure Inception Labs, NVIDIA NIM, OpenRouter AI, Fish Audio Voice Server &amp; Workspace</p>
+              <p>Configure Inception Labs, NVIDIA NIM, OpenRouter, Custom AI Providers &amp; Fish Audio</p>
             </div>
           </div>
           <button className="icon-btn" onClick={onClose} title="Close Settings">
@@ -150,6 +466,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
             <button className={tab === 'openrouter' ? 'active' : ''} onClick={() => setTab('openrouter')}>
               <KeyRound size={15} /> OpenRouter API
+            </button>
+            <button className={tab === 'custom' ? 'active' : ''} onClick={() => setTab('custom')}>
+              <Plug size={15} /> Custom Providers
+              {settings.customProviders.length > 0 && (
+                <span className="nav-count-badge">{settings.customProviders.length}</span>
+              )}
             </button>
             <button className={tab === 'fish' ? 'active' : ''} onClick={() => setTab('fish')}>
               <Volume2 size={15} /> Fish Audio Server
@@ -423,6 +745,303 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                   {orTestMsg && <span className="test-feedback">{orTestMsg}</span>}
                 </div>
+              </div>
+            )}
+
+            {tab === 'custom' && (
+              <div className="settings-group">
+                <div className="custom-prov-header">
+                  <div>
+                    <h3>Custom AI Providers</h3>
+                    <p className="settings-hint">
+                      Connect any <strong>OpenAI-compatible</strong> (OpenAI, Gemini, Groq, xAI, DeepSeek,
+                      Together, Cerebras, Fireworks, Mistral, Ollama, LM Studio, vLLM, LiteLLM) or{' '}
+                      <strong>Anthropic Messages API</strong> endpoint with full streaming &amp; IDE Agent Mode tool calling.
+                    </p>
+                  </div>
+                  {!showCustomForm && (
+                    <button
+                      type="button"
+                      className="primary-btn"
+                      onClick={() => {
+                        setEditingCustomId(null);
+                        setDraft(createEmptyDraft());
+                        setCustomTestMsg(null);
+                        setShowCustomForm(true);
+                      }}
+                    >
+                      <Plus size={14} /> Add Provider
+                    </button>
+                  )}
+                </div>
+
+                {/* One-click Popular Presets */}
+                <div className="custom-presets-box">
+                  <div className="custom-presets-lbl">Quick-Add Presets (click to pre-fill):</div>
+                  <div className="custom-presets-grid">
+                    {CUSTOM_PROVIDER_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className="custom-preset-chip"
+                        onClick={() => applyCustomPreset(preset)}
+                        title={`${preset.baseUrl} — ${preset.hint}`}
+                      >
+                        <span>{preset.name}</span>
+                        <span className="preset-proto">
+                          {preset.protocol === 'anthropic' ? 'Anthropic' : preset.requiresKey === false ? 'Local' : 'OpenAI'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Add / Edit Provider Form */}
+                {showCustomForm && (
+                  <div className="custom-provider-form">
+                    <div className="custom-form-head">
+                      <strong>{editingCustomId ? `Edit Provider: ${draft.name}` : 'New Custom AI Provider'}</strong>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={() => {
+                          setShowCustomForm(false);
+                          setEditingCustomId(null);
+                          setCustomTestMsg(null);
+                        }}
+                        title="Cancel"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+
+                    <div className="two-col">
+                      <label className="field-label">
+                        Provider Name
+                        <input
+                          value={draft.name}
+                          onChange={(e) => setDraft((p) => ({ ...p, name: e.target.value }))}
+                          placeholder="e.g. Groq Cloud, Ollama Local, My vLLM"
+                        />
+                      </label>
+                      <label className="field-label">
+                        API Protocol
+                        <select
+                          value={draft.protocol}
+                          onChange={(e) =>
+                            setDraft((p) => ({ ...p, protocol: e.target.value as CustomProviderProtocol }))
+                          }
+                        >
+                          <option value="openai">OpenAI-Compatible (/chat/completions)</option>
+                          <option value="anthropic">Anthropic Messages API (/v1/messages)</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <label className="field-label">
+                      Base URL
+                      <input
+                        value={draft.baseUrl}
+                        onChange={(e) => setDraft((p) => ({ ...p, baseUrl: e.target.value }))}
+                        placeholder="https://api.groq.com/openai/v1 or http://localhost:11434/v1"
+                      />
+                    </label>
+
+                    <div className="two-col">
+                      <label className="field-label">
+                        API Key (leave blank for local servers like Ollama)
+                        <div className="secret-input-row">
+                          <input
+                            type={showCustomKey ? 'text' : 'password'}
+                            value={draft.apiKey}
+                            onChange={(e) => setDraft((p) => ({ ...p, apiKey: e.target.value }))}
+                            placeholder="sk-... / gsk_... / (optional)"
+                          />
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            onClick={() => setShowCustomKey((v) => !v)}
+                          >
+                            {showCustomKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                          </button>
+                        </div>
+                      </label>
+                      <label className="field-label">
+                        Request Routing
+                        <select
+                          value={draft.route}
+                          onChange={(e) => setDraft((p) => ({ ...p, route: e.target.value as OpenRouterRoute }))}
+                        >
+                          <option value="auto">Auto (Proxy remote / Direct localhost)</option>
+                          <option value="proxy">Server Proxy (No CORS · Required for Anthropic)</option>
+                          <option value="direct">Direct Browser (Localhost / Custom CORS)</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <div className="two-col">
+                      <label className="field-label">
+                        Default Model ID
+                        <input
+                          value={draft.defaultModel}
+                          onChange={(e) => setDraft((p) => ({ ...p, defaultModel: e.target.value }))}
+                          placeholder="e.g. llama-3.3-70b-versatile"
+                        />
+                      </label>
+                      <label className="field-label">
+                        Model Catalog (auto-fetch or comma/newline separated)
+                        <div className="secret-input-row">
+                          <input
+                            value={draft.modelsText}
+                            onChange={(e) => setDraft((p) => ({ ...p, modelsText: e.target.value }))}
+                            placeholder="model-a, model-b"
+                          />
+                          <button
+                            type="button"
+                            className="mini-action-btn"
+                            onClick={handleFetchDraftModels}
+                            disabled={fetchingCustomModels}
+                            title="Fetch live models from /models endpoint"
+                          >
+                            <Download size={12} className={fetchingCustomModels ? 'spin' : ''} /> Fetch
+                          </button>
+                        </div>
+                      </label>
+                    </div>
+
+                    <label className="field-label">
+                      Custom HTTP Headers (optional, one per line as <code>Header-Name: Value</code>)
+                      <textarea
+                        rows={2}
+                        className="custom-headers-textarea"
+                        value={draft.headersText}
+                        onChange={(e) => setDraft((p) => ({ ...p, headersText: e.target.value }))}
+                        placeholder="X-Custom-Header: value"
+                      />
+                    </label>
+
+                    <div className="settings-action-row">
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        onClick={handleTestDraft}
+                        disabled={testingCustom}
+                      >
+                        <RefreshCw size={13} className={testingCustom ? 'spin' : ''} /> Test Connection
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        onClick={() => saveCustomDraft(false)}
+                      >
+                        Save Provider
+                      </button>
+                      <button
+                        type="button"
+                        className="primary-btn"
+                        onClick={() => saveCustomDraft(true)}
+                      >
+                        <Plug size={13} /> Save &amp; Use Now
+                      </button>
+                    </div>
+
+                    {customTestMsg && (
+                      <div className={`custom-test-banner ${customTestMsg.kind}`}>
+                        {customTestMsg.text}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Saved Custom Providers List */}
+                {settings.customProviders.length === 0 ? (
+                  !showCustomForm && (
+                    <div className="custom-empty-card">
+                      <Plug size={18} className="custom-ico" />
+                      <div>
+                        <strong>No custom providers added yet</strong>
+                        <p>Click any preset above or click “Add Provider” to connect your own API endpoint.</p>
+                      </div>
+                    </div>
+                  )
+                ) : (
+                  <div className="custom-providers-list">
+                    {settings.customProviders.map((prov) => {
+                      const status = cardTestStatus[prov.id];
+                      return (
+                        <div key={prov.id} className={`custom-provider-card ${prov.enabled ? '' : 'disabled'}`}>
+                          <div className="custom-card-top">
+                            <div className="custom-card-meta">
+                              <input
+                                type="checkbox"
+                                checked={prov.enabled}
+                                onChange={() => toggleCustomEnabled(prov.id)}
+                                title={prov.enabled ? 'Disable provider' : 'Enable provider'}
+                              />
+                              <div>
+                                <div className="custom-card-title-row">
+                                  <strong>{prov.name}</strong>
+                                  <span className="model-tag custom">
+                                    {prov.protocol === 'anthropic' ? 'ANTHROPIC' : 'OPENAI API'}
+                                  </span>
+                                  <span className="custom-card-count">
+                                    {prov.models.length} model{prov.models.length === 1 ? '' : 's'}
+                                  </span>
+                                </div>
+                                <div className="custom-card-url">
+                                  <code>{prov.baseUrl}</code> · Default: <code>{prov.defaultModel}</code>
+                                </div>
+                              </div>
+                            </div>
+                            <div className="custom-card-actions">
+                              <button
+                                type="button"
+                                className="mini-action-btn"
+                                onClick={() => {
+                                  if (!prov.enabled) toggleCustomEnabled(prov.id);
+                                  onUpdateSettings({
+                                    selectedModel: makeCustomModelId(prov.id, prov.defaultModel),
+                                  });
+                                  onNotify('success', `Switched to ${prov.name}`, prov.defaultModel);
+                                }}
+                                title="Switch active chat model to this provider"
+                              >
+                                Use
+                              </button>
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                onClick={() => void handleTestSavedCard(prov)}
+                                title="Test connection & refresh live models"
+                              >
+                                <RefreshCw size={13} className={status?.kind === 'loading' ? 'spin' : ''} />
+                              </button>
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                onClick={() => openEditCustom(prov)}
+                                title="Edit provider"
+                              >
+                                <Edit3 size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                onClick={() => deleteCustomProvider(prov.id)}
+                                title="Delete provider"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </div>
+                          {status && (
+                            <div className={`custom-card-status ${status.kind}`}>{status.text}</div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 

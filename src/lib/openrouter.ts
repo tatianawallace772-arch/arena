@@ -1,5 +1,7 @@
 import type {
   AiBackend,
+  CustomAiProvider,
+  CustomProviderProtocol,
   InceptionReasoningEffort,
   OpenRouterModelCategory,
   OpenRouterModelOption,
@@ -674,9 +676,218 @@ export function isStealthModelId(id: string, name = ''): boolean {
   );
 }
 
+export interface CustomProviderPreset {
+  id: string;
+  name: string;
+  protocol: CustomProviderProtocol;
+  baseUrl: string;
+  defaultModel: string;
+  models: string[];
+  route?: OpenRouterRoute;
+  requiresKey?: boolean;
+  hint: string;
+}
+
+export const CUSTOM_PROVIDER_PRESETS: CustomProviderPreset[] = [
+  {
+    id: 'openai-direct',
+    name: 'OpenAI Direct',
+    protocol: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-5',
+    models: ['gpt-5', 'gpt-5-mini', 'o4-mini', 'gpt-4.1'],
+    route: 'auto',
+    requiresKey: true,
+    hint: 'Official OpenAI API (sk-...)',
+  },
+  {
+    id: 'anthropic-direct',
+    name: 'Anthropic Direct',
+    protocol: 'anthropic',
+    baseUrl: 'https://api.anthropic.com/v1',
+    defaultModel: 'claude-sonnet-4-5',
+    models: ['claude-sonnet-4-5', 'claude-opus-4-1', 'claude-3-7-sonnet-latest'],
+    route: 'proxy',
+    requiresKey: true,
+    hint: 'Native Anthropic Messages API (sk-ant-...)',
+  },
+  {
+    id: 'google-gemini',
+    name: 'Google Gemini',
+    protocol: 'openai',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    defaultModel: 'gemini-2.5-pro',
+    models: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+    route: 'auto',
+    requiresKey: true,
+    hint: 'Google AI Studio OpenAI-compatible endpoint',
+  },
+  {
+    id: 'groq-cloud',
+    name: 'Groq Cloud',
+    protocol: 'openai',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    defaultModel: 'llama-3.3-70b-versatile',
+    models: ['llama-3.3-70b-versatile', 'qwen/qwen3-32b', 'moonshotai/kimi-k2-instruct'],
+    route: 'auto',
+    requiresKey: true,
+    hint: 'Ultra-fast LPU inference (gsk_...)',
+  },
+  {
+    id: 'xai-grok',
+    name: 'xAI Grok',
+    protocol: 'openai',
+    baseUrl: 'https://api.x.ai/v1',
+    defaultModel: 'grok-4',
+    models: ['grok-4', 'grok-code-fast-1', 'grok-3-mini'],
+    route: 'auto',
+    requiresKey: true,
+    hint: 'Direct xAI API (xai-...)',
+  },
+  {
+    id: 'deepseek-direct',
+    name: 'DeepSeek Direct',
+    protocol: 'openai',
+    baseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-chat',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+    route: 'auto',
+    requiresKey: true,
+    hint: 'Official DeepSeek API',
+  },
+  {
+    id: 'together-ai',
+    name: 'Together AI',
+    protocol: 'openai',
+    baseUrl: 'https://api.together.xyz/v1',
+    defaultModel: 'Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8',
+    models: ['Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8', 'deepseek-ai/DeepSeek-R1'],
+    route: 'auto',
+    requiresKey: true,
+    hint: 'Together Inference Cloud',
+  },
+  {
+    id: 'cerebras',
+    name: 'Cerebras',
+    protocol: 'openai',
+    baseUrl: 'https://api.cerebras.ai/v1',
+    defaultModel: 'llama-3.3-70b',
+    models: ['llama-3.3-70b', 'qwen-3-32b'],
+    route: 'auto',
+    requiresKey: true,
+    hint: 'Wafer-scale instant inference',
+  },
+  {
+    id: 'fireworks-ai',
+    name: 'Fireworks AI',
+    protocol: 'openai',
+    baseUrl: 'https://api.fireworks.ai/inference/v1',
+    defaultModel: 'accounts/fireworks/models/deepseek-v3',
+    models: ['accounts/fireworks/models/deepseek-v3', 'accounts/fireworks/models/qwen3-coder-480b-a35b-instruct'],
+    route: 'auto',
+    requiresKey: true,
+    hint: 'Fireworks Serverless Models',
+  },
+  {
+    id: 'mistral-direct',
+    name: 'Mistral Direct',
+    protocol: 'openai',
+    baseUrl: 'https://api.mistral.ai/v1',
+    defaultModel: 'codestral-latest',
+    models: ['codestral-latest', 'mistral-large-latest', 'devstral-medium-latest'],
+    route: 'auto',
+    requiresKey: true,
+    hint: 'Mistral La Plateforme API',
+  },
+  {
+    id: 'ollama-local',
+    name: 'Ollama (Local)',
+    protocol: 'openai',
+    baseUrl: 'http://localhost:11434/v1',
+    defaultModel: 'qwen2.5-coder:14b',
+    models: ['qwen2.5-coder:14b', 'llama3.2:latest'],
+    route: 'direct',
+    requiresKey: false,
+    hint: 'Local Ollama server (no API key needed)',
+  },
+  {
+    id: 'lmstudio-local',
+    name: 'LM Studio (Local)',
+    protocol: 'openai',
+    baseUrl: 'http://localhost:1234/v1',
+    defaultModel: 'local-model',
+    models: ['local-model'],
+    route: 'direct',
+    requiresKey: false,
+    hint: 'Local LM Studio server (no API key needed)',
+  },
+];
+
+export function isLocalhostUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    const h = u.hostname.toLowerCase();
+    return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h.endsWith('.local');
+  } catch {
+    return false;
+  }
+}
+
+export function makeCustomModelId(providerId: string, modelId: string): string {
+  return `custom:${providerId}:${modelId}`;
+}
+
+export function isCustomModelId(id: string): boolean {
+  return id.trim().startsWith('custom:');
+}
+
+export function parseCustomModelId(id: string): { providerId: string; modelId: string } | null {
+  if (!isCustomModelId(id)) return null;
+  const rest = id.slice('custom:'.length);
+  const idx = rest.indexOf(':');
+  if (idx <= 0) return null;
+  return {
+    providerId: rest.slice(0, idx),
+    modelId: rest.slice(idx + 1),
+  };
+}
+
+export function getDisplayModelSlug(id: string): string {
+  const custom = parseCustomModelId(id);
+  if (custom) return custom.modelId;
+  return stripNvidiaPrefix(id);
+}
+
+export function buildCustomProviderModelOptions(
+  providers: CustomAiProvider[]
+): OpenRouterModelOption[] {
+  const out: OpenRouterModelOption[] = [];
+  for (const p of providers) {
+    if (!p.enabled) continue;
+    const uniqueModels = Array.from(
+      new Set([p.defaultModel, ...(p.models || [])].map((s) => s.trim()).filter(Boolean))
+    );
+    for (const rawModel of uniqueModels) {
+      out.push({
+        id: makeCustomModelId(p.id, rawModel),
+        name: `${rawModel.split('/').pop() || rawModel} (${p.name})`,
+        provider: p.name,
+        apiBackend: 'custom',
+        category: 'custom',
+        tag: p.protocol === 'anthropic' ? 'CUSTOM • ANTHROPIC' : 'CUSTOM',
+        description: `${p.name} · ${p.baseUrl}`,
+        pricingLabel: p.protocol === 'anthropic' ? 'Anthropic API' : 'Custom API',
+        isCustom: true,
+        customProviderId: p.id,
+      });
+    }
+  }
+  return out;
+}
+
 export function isInceptionModelId(id: string): boolean {
   const lower = id.trim().toLowerCase();
-  if (!lower || lower.includes('/') || lower.startsWith('nim:')) return false;
+  if (!lower || lower.includes('/') || lower.startsWith('nim:') || lower.startsWith('custom:')) return false;
   return lower.startsWith('mercury') || lower.startsWith('inception');
 }
 
@@ -689,6 +900,7 @@ export function stripNvidiaPrefix(id: string): string {
 }
 
 export function getAiBackendForModel(id: string, knownModels?: OpenRouterModelOption[]): AiBackend {
+  if (isCustomModelId(id)) return 'custom';
   if (isNvidiaModelId(id)) return 'nvidia';
   const match = knownModels?.find((m) => m.id === id);
   if (match?.apiBackend) return match.apiBackend;
@@ -1060,21 +1272,191 @@ export async function fetchLiveNvidiaModels(
   return [];
 }
 
+export async function fetchLiveCustomProviderModels(
+  provider: CustomAiProvider
+): Promise<OpenRouterModelOption[]> {
+  const cleanBase = provider.baseUrl.trim().replace(/\/+$/, '');
+  if (!cleanBase) return [];
+
+  const mapModels = (items: RawOpenRouterModel[]): OpenRouterModelOption[] =>
+    items
+      .filter((m) => Boolean(m.id))
+      .map((m) => ({
+        id: makeCustomModelId(provider.id, m.id),
+        name: `${m.name && m.name !== m.id ? m.name : m.id.split('/').pop() || m.id} (${provider.name})`,
+        provider: provider.name,
+        apiBackend: 'custom',
+        category: 'custom',
+        tag: provider.protocol === 'anthropic' ? 'CUSTOM • ANTHROPIC' : 'CUSTOM LIVE',
+        description: m.description
+          ? m.description.replace(/\s+/g, ' ').trim().slice(0, 120)
+          : `${provider.name} · ${cleanBase}`,
+        pricingLabel: provider.protocol === 'anthropic' ? 'Anthropic API' : 'Custom API',
+        contextLength: m.context_length || m.context_window,
+        isCustom: true,
+        customProviderId: provider.id,
+        isLiveDiscovered: true,
+        created: m.created,
+      }));
+
+  const preferDirect =
+    provider.route === 'direct' ||
+    (provider.route !== 'proxy' && provider.protocol === 'openai' && isLocalhostUrl(cleanBase));
+
+  const tryDirect = async (): Promise<OpenRouterModelOption[]> => {
+    const headers: Record<string, string> = { ...(provider.customHeaders || {}) };
+    if (provider.apiKey.trim()) {
+      if (provider.protocol === 'anthropic') {
+        headers['x-api-key'] = provider.apiKey.trim();
+        headers['anthropic-version'] = headers['anthropic-version'] || '2023-06-01';
+      } else {
+        headers.Authorization = `Bearer ${provider.apiKey.trim()}`;
+      }
+    }
+    const url = `${cleanBase.replace(/\/chat\/completions$/i, '')}/models`;
+    const res = await fetch(url, { headers });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json = (await res.json()) as { data?: RawOpenRouterModel[]; models?: Array<{ name?: string; model?: string }> };
+    const list: RawOpenRouterModel[] = Array.isArray(json.data)
+      ? json.data
+      : Array.isArray(json.models)
+      ? json.models.map((m) => ({ id: m.model || m.name || '' }))
+      : [];
+    return mapModels(list);
+  };
+
+  const tryProxy = async (): Promise<OpenRouterModelOption[]> => {
+    const res = await fetch('/api/custom/models', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        baseUrl: cleanBase,
+        apiKey: provider.apiKey.trim(),
+        protocol: provider.protocol,
+        customHeaders: provider.customHeaders || {},
+      }),
+    });
+    if (!res.ok) {
+      const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errJson.error || `HTTP ${res.status}`);
+    }
+    const json = (await res.json()) as { data?: RawOpenRouterModel[] };
+    return mapModels(json.data || []);
+  };
+
+  if (preferDirect) {
+    try {
+      return await tryDirect();
+    } catch {
+      return await tryProxy();
+    }
+  }
+  try {
+    return await tryProxy();
+  } catch {
+    if (provider.protocol === 'openai') {
+      return await tryDirect();
+    }
+    throw new Error('Could not reach custom provider endpoint');
+  }
+}
+
+export async function testCustomProviderConnection(provider: CustomAiProvider): Promise<{
+  ok: boolean;
+  latencyMs: number;
+  modelCount: number;
+  models: string[];
+  method: string;
+}> {
+  const cleanBase = provider.baseUrl.trim().replace(/\/+$/, '');
+  const startedAt = Date.now();
+  const preferDirect =
+    provider.route === 'direct' ||
+    (provider.route !== 'proxy' && provider.protocol === 'openai' && isLocalhostUrl(cleanBase));
+
+  if (preferDirect) {
+    try {
+      const models = await fetchLiveCustomProviderModels({ ...provider, route: 'direct' });
+      return {
+        ok: true,
+        latencyMs: Date.now() - startedAt,
+        modelCount: models.length,
+        models: models.map((m) => parseCustomModelId(m.id)?.modelId || m.id),
+        method: 'direct-models',
+      };
+    } catch {
+      // fall through to proxy test
+    }
+  }
+
+  const res = await fetch('/api/custom/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      baseUrl: cleanBase,
+      apiKey: provider.apiKey.trim(),
+      protocol: provider.protocol,
+      defaultModel: provider.defaultModel.trim(),
+      customHeaders: provider.customHeaders || {},
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    code?: string;
+    latencyMs?: number;
+    modelCount?: number;
+    models?: Array<{ id: string }>;
+    method?: string;
+  };
+  if (!res.ok) {
+    // If sandbox server egress is blocked, try browser-direct fallback for OpenAI-compatible endpoints
+    if (res.status === 503 && data.code === 'EGRESS_BLOCKED' && provider.protocol === 'openai') {
+      const models = await fetchLiveCustomProviderModels({ ...provider, route: 'direct' });
+      return {
+        ok: true,
+        latencyMs: Date.now() - startedAt,
+        modelCount: models.length,
+        models: models.map((m) => parseCustomModelId(m.id)?.modelId || m.id),
+        method: 'direct-models',
+      };
+    }
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return {
+    ok: true,
+    latencyMs: data.latencyMs ?? Date.now() - startedAt,
+    modelCount: data.modelCount ?? (data.models?.length || 0),
+    models: (data.models || []).map((m) => m.id),
+    method: data.method || 'models',
+  };
+}
+
 /**
- * Merges live OpenRouter, Inception Labs & NVIDIA NIM models with our late-2026 curated catalog:
- * 1. Newly discovered LIVE stealth/* models bubble straight to the top!
- * 2. Curated Inception Labs, NVIDIA NIM & OpenRouter models inherit live metadata.
- * 3. Newly discovered Inception, NVIDIA NIM & Recursive models surface right beside curated picks.
- * 4. Remaining live OpenRouter models are sorted newest-first by `created` timestamp.
+ * Merges live OpenRouter, Inception Labs, NVIDIA NIM & Custom Provider models with our curated catalog:
+ * 1. User's enabled Custom Provider models sit cleanly in the Custom tab & All list.
+ * 2. Newly discovered LIVE stealth/* models bubble straight to the top!
+ * 3. Curated Inception Labs, NVIDIA NIM & OpenRouter models inherit live metadata.
+ * 4. Remaining live models are sorted newest-first by `created` timestamp.
  */
 export function mergeCuratedWithLiveModels(
   liveOpenRouter: OpenRouterModelOption[],
   liveInception: OpenRouterModelOption[] = [],
-  liveNvidia: OpenRouterModelOption[] = []
+  liveNvidia: OpenRouterModelOption[] = [],
+  customModels: OpenRouterModelOption[] = []
 ): OpenRouterModelOption[] {
-  const combinedLive = [...liveInception, ...liveNvidia, ...liveOpenRouter];
+  const combinedLive = [...customModels, ...liveInception, ...liveNvidia, ...liveOpenRouter];
   const liveMap = new Map(combinedLive.map((m) => [m.id, m]));
   const curatedIds = new Set(CURATED_OPENROUTER_MODELS.map((m) => m.id));
+
+  const dedupedCustom: OpenRouterModelOption[] = [];
+  const customSeen = new Set<string>();
+  for (const cm of customModels) {
+    if (!customSeen.has(cm.id)) {
+      customSeen.add(cm.id);
+      dedupedCustom.push(cm);
+    }
+  }
 
   const liveActiveStealth = liveOpenRouter
     .filter((m) => m.isStealth && !curatedIds.has(m.id))
@@ -1111,6 +1493,7 @@ export function mergeCuratedWithLiveModels(
   });
 
   const usedIds = new Set<string>([
+    ...dedupedCustom.map((m) => m.id),
     ...liveActiveStealth.map((m) => m.id),
     ...liveNewInception.map((m) => m.id),
     ...liveNewRecursive.map((m) => m.id),
@@ -1127,6 +1510,7 @@ export function mergeCuratedWithLiveModels(
     ...liveNewInception,
     ...liveNewRecursive,
     ...enrichedCurated,
+    ...dedupedCustom,
     ...liveNewNvidia,
     ...remainingLiveNewest,
   ];
@@ -1141,6 +1525,7 @@ export async function streamOpenRouterCompletion(params: {
   inceptionReasoningEffort?: InceptionReasoningEffort;
   nvidiaApiKey?: string;
   nvidiaBaseUrl?: string;
+  customProviders?: CustomAiProvider[];
   route: OpenRouterRoute;
   model: string;
   messages: ORMessage[];
@@ -1150,27 +1535,59 @@ export async function streamOpenRouterCompletion(params: {
   signal?: AbortSignal;
   onToken?: (contentSoFar: string, reasoningSoFar: string) => void;
 }): Promise<StreamTurnResult> {
+  const customParsed = parseCustomModelId(params.model);
   const backend: AiBackend =
     params.apiBackend ||
-    (isNvidiaModelId(params.model)
+    (customParsed
+      ? 'custom'
+      : isNvidiaModelId(params.model)
       ? 'nvidia'
       : isInceptionModelId(params.model)
       ? 'inception'
       : 'openrouter');
+  const isCustom = backend === 'custom';
   const isInception = backend === 'inception';
   const isNvidia = backend === 'nvidia';
 
-  const cleanBase = isInception
+  let customProvider: CustomAiProvider | undefined;
+  if (isCustom) {
+    if (!customParsed) {
+      throw new Error(`Invalid custom model identifier: ${params.model}`);
+    }
+    customProvider = (params.customProviders || []).find((p) => p.id === customParsed.providerId);
+    if (!customProvider) {
+      throw new Error(
+        `Custom provider "${customParsed.providerId}" was not found. Open Settings → Custom Providers to configure it.`
+      );
+    }
+    if (!customProvider.enabled) {
+      throw new Error(`Custom provider "${customProvider.name}" is disabled in Settings → Custom Providers.`);
+    }
+  }
+
+  const cleanBase = isCustom
+    ? customProvider!.baseUrl.trim().replace(/\/+$/, '')
+    : isInception
     ? (params.inceptionBaseUrl || 'https://api.inceptionlabs.ai/v1').replace(/\/+$/, '')
     : isNvidia
     ? resolveNvidiaBaseUrl(params.nvidiaBaseUrl)
     : (params.baseUrl || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
 
   const browserKey = (
-    isInception ? params.inceptionKey || '' : isNvidia ? params.nvidiaApiKey || '' : params.apiKey || ''
+    isCustom
+      ? customProvider!.apiKey || ''
+      : isInception
+      ? params.inceptionKey || ''
+      : isNvidia
+      ? params.nvidiaApiKey || ''
+      : params.apiKey || ''
   ).trim();
 
-  const upstreamModel = isNvidia ? stripNvidiaPrefix(params.model) : params.model;
+  const upstreamModel = isCustom
+    ? customParsed!.modelId
+    : isNvidia
+    ? stripNvidiaPrefix(params.model)
+    : params.model;
 
   const payload: Record<string, unknown> = {
     model: upstreamModel,
@@ -1187,9 +1604,39 @@ export async function streamOpenRouterCompletion(params: {
     payload.tool_choice = 'auto';
   }
 
-  const providerName = isInception ? 'Inception Labs' : isNvidia ? 'NVIDIA NIM' : 'OpenRouter';
+  const providerName = isCustom
+    ? customProvider!.name
+    : isInception
+    ? 'Inception Labs'
+    : isNvidia
+    ? 'NVIDIA NIM'
+    : 'OpenRouter';
 
   const doDirect = () => {
+    if (isCustom) {
+      if (customProvider!.protocol === 'anthropic') {
+        throw new Error(
+          `${customProvider!.name} uses Anthropic Messages API and requires Server Proxy routing (browsers block direct Anthropic CORS).`
+        );
+      }
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(customProvider!.customHeaders || {}),
+      };
+      if (browserKey && !headers.Authorization && !headers.authorization) {
+        headers.Authorization = `Bearer ${browserKey}`;
+      }
+      const url = /\/chat\/completions$/i.test(cleanBase)
+        ? cleanBase
+        : `${cleanBase}/chat/completions`;
+      return fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        signal: params.signal,
+      });
+    }
+
     if (!browserKey) {
       throw new Error(
         isInception
@@ -1215,12 +1662,16 @@ export async function streamOpenRouterCompletion(params: {
     });
   };
 
-  const proxyEndpoint = isInception
+  const proxyEndpoint = isCustom
+    ? '/api/custom/chat'
+    : isInception
     ? '/api/inception/chat'
     : isNvidia
     ? '/api/nvidia/chat'
     : '/api/openrouter/chat';
-  const proxyKeyHeader = isInception
+  const proxyKeyHeader = isCustom
+    ? 'x-custom-api-key'
+    : isInception
     ? 'x-inception-key'
     : isNvidia
     ? 'x-nvidia-key'
@@ -1233,18 +1684,50 @@ export async function streamOpenRouterCompletion(params: {
         'Content-Type': 'application/json',
         ...(browserKey ? { [proxyKeyHeader]: browserKey } : {}),
       },
-      body: JSON.stringify({
-        ...payload,
-        baseUrl: isNvidia ? params.nvidiaBaseUrl || 'auto' : cleanBase,
-      }),
+      body: JSON.stringify(
+        isCustom
+          ? {
+              ...payload,
+              baseUrl: cleanBase,
+              apiKey: browserKey,
+              protocol: customProvider!.protocol,
+              customHeaders: customProvider!.customHeaders || {},
+            }
+          : {
+              ...payload,
+              baseUrl: isNvidia ? params.nvidiaBaseUrl || 'auto' : cleanBase,
+            }
+      ),
       signal: params.signal,
     });
 
+  const effectiveRoute = isCustom ? customProvider!.route || 'auto' : params.route;
+
   let res: Response;
-  if (params.route === 'direct') {
+  if (effectiveRoute === 'direct') {
     res = await doDirect();
-  } else if (params.route === 'proxy') {
+  } else if (effectiveRoute === 'proxy') {
     res = await doProxy();
+  } else if (isCustom) {
+    // Local custom endpoints (Ollama, LM Studio) route directly from user's browser;
+    // remote HTTPS custom endpoints prefer server proxy to avoid browser CORS, with OpenAI direct fallback!
+    if (customProvider!.protocol === 'openai' && isLocalhostUrl(cleanBase)) {
+      try {
+        res = await doDirect();
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') throw err;
+        res = await doProxy();
+      }
+    } else {
+      res = await doProxy();
+      if (res.status === 503 && customProvider!.protocol === 'openai') {
+        const clone = res.clone();
+        const maybe = (await clone.json().catch(() => ({}))) as { code?: string };
+        if (maybe.code === 'EGRESS_BLOCKED') {
+          res = await doDirect();
+        }
+      }
+    }
   } else {
     // Prefer server proxy automatically for NVIDIA NIM & Inception when server key is used (avoids CORS on integrate.api.nvidia.com!)
     if (isNvidia || !browserKey) {

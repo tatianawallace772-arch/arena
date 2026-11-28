@@ -49,12 +49,14 @@ import {
   buildSystemPrompt,
   DEFAULT_AI_MODEL,
   DEFAULT_NVIDIA_MODEL,
+  getDisplayModelSlug,
   IDE_AGENT_TOOLS,
+  isCustomModelId,
   isInceptionModelId,
   isNvidiaModelId,
   LEGACY_MODEL_MIGRATION,
+  parseCustomModelId,
   streamOpenRouterCompletion,
-  stripNvidiaPrefix,
   type ORMessage,
 } from './lib/openrouter';
 import type {
@@ -96,6 +98,8 @@ const DEFAULT_SETTINGS: IdeSettings = {
   nvidiaApiKey: '',
   nvidiaBaseUrl: 'auto',
 
+  customProviders: [],
+
   fishApiKey: '',
   fishVoiceId: '805bcacfee884b78a1e70ce753346454',
   fishModel: 's2.1-pro-free',
@@ -124,6 +128,9 @@ function loadSettings(): IdeSettings {
     }
     if (!merged.openRouterKey && merged.selectedModel === 'anthropic/claude-sonnet-5.5') {
       merged.selectedModel = DEFAULT_AI_MODEL;
+    }
+    if (!Array.isArray(merged.customProviders)) {
+      merged.customProviders = [];
     }
     return merged;
   } catch {
@@ -211,7 +218,7 @@ export default function App() {
   // Modals & Toasts
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
-    'inception' | 'nvidia' | 'openrouter' | 'fish' | 'editor' | 'workspace'
+    'inception' | 'nvidia' | 'openrouter' | 'custom' | 'fish' | 'editor' | 'workspace'
   >('inception');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteMode, setPaletteMode] = useState<'files' | 'commands'>('files');
@@ -858,6 +865,7 @@ export default function App() {
             inceptionReasoningEffort: settings.inceptionReasoningEffort,
             nvidiaApiKey: settings.nvidiaApiKey,
             nvidiaBaseUrl: settings.nvidiaBaseUrl,
+            customProviders: settings.customProviders,
             route: settings.openRouterRoute,
             model: settings.selectedModel,
             messages: apiMessages,
@@ -959,7 +967,13 @@ export default function App() {
           updateAssistantMsg({ content: finalVisibleText || '(Stopped)' });
         } else {
           const message = err instanceof Error ? err.message : String(err);
-          const providerLabel = isNvidiaModelId(settings.selectedModel)
+          const customParsed = parseCustomModelId(settings.selectedModel);
+          const customProv = customParsed
+            ? settings.customProviders.find((p) => p.id === customParsed.providerId)
+            : undefined;
+          const providerLabel = customParsed
+            ? customProv?.name || 'Custom Provider'
+            : isNvidiaModelId(settings.selectedModel)
             ? 'NVIDIA NIM'
             : isInceptionModelId(settings.selectedModel)
             ? 'Inception Labs'
@@ -1028,6 +1042,7 @@ export default function App() {
       { id: 'use-nim', label: 'Switch AI Model to NVIDIA NIM (Nemotron 3.5 Super)', category: 'AI', run: () => updateSettings({ selectedModel: DEFAULT_NVIDIA_MODEL }) },
       { id: 'settings-inc', label: 'Configure Inception Labs API (Mercury 3)', category: 'Settings', run: () => { setSettingsInitialTab('inception'); setSettingsOpen(true); } },
       { id: 'settings-nim', label: 'Configure NVIDIA NIM API & Auto Base URL', category: 'Settings', run: () => { setSettingsInitialTab('nvidia'); setSettingsOpen(true); } },
+      { id: 'settings-custom', label: 'Add / Manage Custom AI Providers', category: 'Settings', run: () => { setSettingsInitialTab('custom'); setSettingsOpen(true); } },
       { id: 'settings-or', label: 'Configure OpenRouter API Key', category: 'Settings', run: () => { setSettingsInitialTab('openrouter'); setSettingsOpen(true); } },
       { id: 'settings-fish', label: 'Configure Fish Audio Server', category: 'Settings', run: () => { setSettingsInitialTab('fish'); setSettingsOpen(true); } },
       { id: 'snow', label: 'Toggle Festive Starlight Snowfall', category: 'Theme', run: () => updateSettings({ snowfall: !settings.snowfall }) },
@@ -1428,7 +1443,9 @@ export default function App() {
             className="status-item"
             onClick={() => {
               setSettingsInitialTab(
-                isNvidiaModelId(settings.selectedModel)
+                isCustomModelId(settings.selectedModel)
+                  ? 'custom'
+                  : isNvidiaModelId(settings.selectedModel)
                   ? 'nvidia'
                   : isInceptionModelId(settings.selectedModel)
                   ? 'inception'
@@ -1440,12 +1457,17 @@ export default function App() {
           >
             <Sparkles size={12} />
             <span>
-              {isNvidiaModelId(settings.selectedModel)
-                ? 'NVIDIA NIM'
-                : isInceptionModelId(settings.selectedModel)
-                ? 'Inception Labs'
-                : 'OpenRouter'}
-              : {stripNvidiaPrefix(settings.selectedModel).split('/').pop()} ({settings.agentMode ? 'Agent' : 'Chat'})
+              {(() => {
+                const cp = parseCustomModelId(settings.selectedModel);
+                if (cp) {
+                  const found = settings.customProviders.find((p) => p.id === cp.providerId);
+                  return found?.name || 'Custom AI';
+                }
+                if (isNvidiaModelId(settings.selectedModel)) return 'NVIDIA NIM';
+                if (isInceptionModelId(settings.selectedModel)) return 'Inception Labs';
+                return 'OpenRouter';
+              })()}
+              : {getDisplayModelSlug(settings.selectedModel).split('/').pop()} ({settings.agentMode ? 'Agent' : 'Chat'})
             </span>
           </button>
 

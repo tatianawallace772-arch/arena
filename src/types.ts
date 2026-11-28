@@ -5,8 +5,22 @@ export type SidebarTab = 'files' | 'search' | 'git' | 'voice' | 'tools';
 export type CenterViewMode = 'editor' | 'split' | 'preview' | 'diff';
 export type OpenRouterRoute = 'auto' | 'direct' | 'proxy';
 export type PersonaMode = 'nova' | 'balanced' | 'concise';
-export type AiBackend = 'openrouter' | 'inception' | 'nvidia';
+export type AiBackend = 'openrouter' | 'inception' | 'nvidia' | 'custom';
+export type CustomProviderProtocol = 'openai' | 'anthropic';
 export type InceptionReasoningEffort = 'instant' | 'low' | 'medium' | 'high';
+
+export interface CustomAiProvider {
+  id: string;
+  name: string;
+  protocol: CustomProviderProtocol;
+  baseUrl: string;
+  apiKey: string;
+  defaultModel: string;
+  models: string[];
+  customHeaders?: Record<string, string>;
+  route?: OpenRouterRoute;
+  enabled: boolean;
+}
 
 export interface FileTreeNode {
   name: string;
@@ -143,6 +157,7 @@ export interface NvidiaStatusData {
 export type OpenRouterModelCategory =
   | 'inception'
   | 'nvidia'
+  | 'custom'
   | 'stealth'
   | 'recursive'
   | 'frontier'
@@ -166,6 +181,8 @@ export interface OpenRouterModelOption {
   isRecursive?: boolean;
   isInception?: boolean;
   isNvidia?: boolean;
+  isCustom?: boolean;
+  customProviderId?: string;
   isLiveDiscovered?: boolean;
   created?: number;
 }
@@ -189,6 +206,9 @@ export interface IdeSettings {
   // NVIDIA NIM (Auto Base URL → https://integrate.api.nvidia.com/v1)
   nvidiaApiKey: string;
   nvidiaBaseUrl: string;
+
+  // Custom AI Providers (OpenAI-compatible & Anthropic Messages endpoints)
+  customProviders: CustomAiProvider[];
 
   // Fish Audio TTS
   fishApiKey: string;
