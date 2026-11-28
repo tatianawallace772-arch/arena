@@ -1,0 +1,785 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bot,
+  Brain,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  EyeOff,
+  FolderTree,
+  KeyRound,
+  Loader2,
+  MessageSquarePlus,
+  Mic,
+  MicOff,
+  Radar,
+  RefreshCw,
+  Repeat2,
+  Send,
+  Settings2,
+  Sparkles,
+  Square,
+  Terminal,
+  Trash2,
+  Volume2,
+  Wrench,
+  XCircle,
+} from 'lucide-react';
+import {
+  CURATED_OPENROUTER_MODELS,
+  fetchLiveOpenRouterModels,
+  formatContextLength,
+  mergeCuratedWithLiveModels,
+} from '../lib/openrouter';
+import type {
+  ChatMessage,
+  ChatSession,
+  IdeSettings,
+  NovaPose,
+  OpenRouterModelOption,
+} from '../types';
+import { MarkdownRenderer } from './MarkdownRenderer';
+import { NovaStage } from './NovaStage';
+
+interface NovaChatPanelProps {
+  sessions: ChatSession[];
+  activeSessionId: string;
+  pose: NovaPose;
+  statusLine: string;
+  isThinking: boolean;
+  isSpeaking: boolean;
+  audioLevel: number;
+  settings: IdeSettings;
+  serverHasOpenRouterKey: boolean;
+  activeFilePath: string | null;
+  hasSelection: boolean;
+  onSelectSession: (id: string) => void;
+  onNewSession: () => void;
+  onDeleteSession: (id: string) => void;
+  onChangePose: (pose: NovaPose) => void;
+  onUpdateSettings: (patch: Partial<IdeSettings>) => void;
+  onSendPrompt: (
+    prompt: string,
+    attachments: { activeFile: boolean; selection: boolean; terminal: boolean; tree: boolean }
+  ) => void;
+  onStopGeneration: () => void;
+  onOpenSettings: (tab: 'openrouter' | 'fish' | 'editor' | 'workspace') => void;
+  onSpeakText: (text: string) => void;
+  onStopSpeech: () => void;
+  onInsertCode: (code: string) => void;
+  onApplyCode: (code: string) => void;
+  onRunCommand: (cmd: string) => void;
+}
+
+type ModelFilterTab =
+  | 'all'
+  | 'stealth'
+  | 'recursive'
+  | 'frontier'
+  | 'coding'
+  | 'free'
+  | 'newest'
+  | 'router';
+
+const MODEL_FILTER_TABS: Array<{ id: ModelFilterTab; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'stealth', label: 'Stealth' },
+  { id: 'recursive', label: 'Recursive' },
+  { id: 'frontier', label: 'Frontier' },
+  { id: 'coding', label: 'Coding' },
+  { id: 'free', label: 'Free' },
+  { id: 'newest', label: 'Newest Live' },
+  { id: 'router', label: 'Routers' },
+];
+
+const STARTER_PROMPTS = [
+  'Inspect the workspace files and explain how the project is structured.',
+  'Run hello_nova.py in the Linux terminal and upgrade it with colorful animated output!',
+  'Build a new festive Pomodoro timer web app (pomodoro.html) and tell me how to preview it.',
+  'Review my active file for bugs, edge cases, and cleaner architecture.',
+];
+
+interface SpeechRecLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onend: (() => void) | null;
+  onerror: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
+  sessions,
+  activeSessionId,
+  pose,
+  statusLine,
+  isThinking,
+  isSpeaking,
+  audioLevel,
+  settings,
+  serverHasOpenRouterKey,
+  activeFilePath,
+  hasSelection,
+  onSelectSession,
+  onNewSession,
+  onDeleteSession,
+  onChangePose,
+  onUpdateSettings,
+  onSendPrompt,
+  onStopGeneration,
+  onOpenSettings,
+  onSpeakText,
+  onStopSpeech,
+  onInsertCode,
+  onApplyCode,
+  onRunCommand,
+}) => {
+  const [input, setInput] = useState('');
+  const [attachFile, setAttachFile] = useState(true);
+  const [attachSel, setAttachSel] = useState(false);
+  const [attachTerm, setAttachTerm] = useState(false);
+  const [attachTree, setAttachTree] = useState(false);
+
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [modelSearch, setModelSearch] = useState('');
+  const [modelFilter, setModelFilter] = useState<ModelFilterTab>('all');
+  const [allModels, setAllModels] = useState<OpenRouterModelOption[]>(CURATED_OPENROUTER_MODELS);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [liveSyncedCount, setLiveSyncedCount] = useState<number | null>(null);
+  const [expandedTools, setExpandedTools] = useState<Set<string>>(new Set());
+  const [expandedReasoning, setExpandedReasoning] = useState<Set<string>>(new Set());
+  const [listening, setListening] = useState(false);
+
+  const recRef = useRef<SpeechRecLike | null>(null);
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const modelPickerRef = useRef<HTMLDivElement | null>(null);
+  const activeSession = sessions.find((s) => s.id === activeSessionId) || sessions[0];
+  const messages = activeSession?.messages || [];
+
+  useEffect(() => {
+    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length, isThinking]);
+
+  useEffect(() => {
+    if (hasSelection) setAttachSel(true);
+  }, [hasSelection]);
+
+  // Close model dropdown on click outside
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (modelPickerRef.current && !modelPickerRef.current.contains(e.target as Node)) {
+        setModelMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [modelMenuOpen]);
+
+  const loadLiveModels = useCallback(async () => {
+    setLoadingModels(true);
+    try {
+      const live = await fetchLiveOpenRouterModels(settings.openRouterKey, settings.openRouterBaseUrl);
+      if (live.length > 0) {
+        setAllModels(mergeCuratedWithLiveModels(live));
+        setLiveSyncedCount(live.length);
+      }
+    } catch {
+      // Keep curated late-2026 catalog if offline/blocked
+    } finally {
+      setLoadingModels(false);
+    }
+  }, [settings.openRouterKey, settings.openRouterBaseUrl]);
+
+  // Silently sync live OpenRouter catalog (including any newly dropped stealth/* models) on mount
+  useEffect(() => {
+    void loadLiveModels();
+  }, [loadLiveModels]);
+
+  const liveActiveStealthModels = useMemo(
+    () => allModels.filter((m) => m.isStealth && m.isLiveDiscovered),
+    [allModels]
+  );
+
+  const filteredModels = useMemo(() => {
+    const q = modelSearch.trim().toLowerCase();
+    let list = allModels;
+
+    if (modelFilter === 'stealth') {
+      list = allModels.filter((m) => m.isStealth || m.category === 'stealth');
+    } else if (modelFilter === 'recursive') {
+      list = allModels.filter((m) => m.isRecursive || m.category === 'recursive');
+    } else if (modelFilter === 'frontier') {
+      list = allModels.filter((m) => m.category === 'frontier');
+    } else if (modelFilter === 'coding') {
+      list = allModels.filter((m) => m.category === 'coding' || m.isRecursive);
+    } else if (modelFilter === 'free') {
+      list = allModels.filter((m) => m.free);
+    } else if (modelFilter === 'router') {
+      list = allModels.filter((m) => m.category === 'router');
+    } else if (modelFilter === 'newest') {
+      list = [...allModels]
+        .filter((m) => (m.created || 0) > 0 || m.isLiveDiscovered)
+        .sort((a, b) => (b.created || 0) - (a.created || 0));
+      if (list.length === 0) {
+        list = allModels.filter((m) => m.tag?.includes('NOV') || m.isRecursive || m.isStealth);
+      }
+    }
+
+    return list
+      .filter(
+        (m) =>
+          !q ||
+          m.id.toLowerCase().includes(q) ||
+          m.name.toLowerCase().includes(q) ||
+          m.provider.toLowerCase().includes(q) ||
+          (m.description || '').toLowerCase().includes(q) ||
+          (m.tag || '').toLowerCase().includes(q)
+      )
+      .slice(0, 100);
+  }, [allModels, modelSearch, modelFilter]);
+
+  const currentModelInfo =
+    allModels.find((m) => m.id === settings.selectedModel) || {
+      id: settings.selectedModel,
+      name: settings.selectedModel.split('/').pop() || settings.selectedModel,
+      provider: settings.selectedModel.split('/')[0] || 'OpenRouter',
+    };
+
+  const toggleVoiceInput = () => {
+    if (listening && recRef.current) {
+      recRef.current.stop();
+      setListening(false);
+      return;
+    }
+    const w = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecLike;
+      webkitSpeechRecognition?: new () => SpeechRecLike;
+    };
+    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Ctor) return;
+    const rec = new Ctor();
+    rec.continuous = false;
+    rec.interimResults = false;
+    rec.lang = 'en-US';
+    rec.onresult = (ev) => {
+      const transcript = ev.results?.[0]?.[0]?.transcript || '';
+      if (transcript) {
+        setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+      }
+    };
+    rec.onend = () => setListening(false);
+    rec.onerror = () => setListening(false);
+    recRef.current = rec;
+    setListening(true);
+    rec.start();
+  };
+
+  const handleSubmit = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const trimmed = input.trim();
+    if (!trimmed || isThinking) return;
+    setInput('');
+    onSendPrompt(trimmed, {
+      activeFile: attachFile,
+      selection: attachSel && hasSelection,
+      terminal: attachTerm,
+      tree: attachTree,
+    });
+  };
+
+  const toggleToolDetail = (id: string) => {
+    setExpandedTools((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleReasoning = (id: string) => {
+    setExpandedReasoning((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const getTagClass = (m: OpenRouterModelOption) => {
+    if (m.isStealth && m.isLiveDiscovered) return 'model-tag stealth-live';
+    if (m.isStealth) return 'model-tag stealth';
+    if (m.isRecursive) return 'model-tag recursive';
+    if (m.category === 'router') return 'model-tag router';
+    if (m.free) return 'model-tag free';
+    return 'model-tag';
+  };
+
+  const hasApiKey = Boolean(settings.openRouterKey.trim() || serverHasOpenRouterKey);
+
+  const renderMessage = (msg: ChatMessage) => {
+    const isUser = msg.role === 'user';
+    return (
+      <div key={msg.id} className={`chat-msg ${isUser ? 'user' : 'assistant'}`}>
+        <div className="chat-msg-head">
+          <div className="chat-msg-author">
+            {isUser ? (
+              <span>You</span>
+            ) : (
+              <>
+                <img
+                  src={`/nova/nova-${msg.pose || 'idle'}.png`}
+                  alt="Nova"
+                  className="chat-avatar-tiny"
+                />
+                <span>Nova</span>
+                {msg.model && <span className="chat-model-chip">{msg.model.split('/').pop()}</span>}
+              </>
+            )}
+          </div>
+          {!isUser && msg.content && (
+            <button
+              className="chat-speak-btn"
+              onClick={() => onSpeakText(msg.content)}
+              title="Read aloud with Fish Audio"
+            >
+              <Volume2 size={12} /> Speak
+            </button>
+          )}
+        </div>
+
+        {/* Reasoning disclosure (Claude thinking, GPT-6.2, DeepSeek, etc.) */}
+        {msg.reasoning && (
+          <div className="reasoning-card">
+            <button className="reasoning-toggle" onClick={() => toggleReasoning(msg.id)}>
+              {expandedReasoning.has(msg.id) ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              <Brain size={12} /> Thinking process ({msg.reasoning.length} chars)
+            </button>
+            {expandedReasoning.has(msg.id) && (
+              <pre className="reasoning-text">{msg.reasoning}</pre>
+            )}
+          </div>
+        )}
+
+        {/* Agentic Tool Executions */}
+        {msg.toolExecutions && msg.toolExecutions.length > 0 && (
+          <div className="tool-cards-stack">
+            {msg.toolExecutions.map((tool) => {
+              const open = expandedTools.has(tool.id);
+              const argPreview =
+                typeof tool.args?.path === 'string'
+                  ? tool.args.path
+                  : typeof tool.args?.command === 'string'
+                  ? tool.args.command
+                  : typeof tool.args?.query === 'string'
+                  ? tool.args.query
+                  : '';
+              return (
+                <div key={tool.id} className={`tool-card ${tool.status}`}>
+                  <button className="tool-card-head" onClick={() => toggleToolDetail(tool.id)}>
+                    {tool.status === 'running' ? (
+                      <Loader2 size={12} className="spin" />
+                    ) : tool.status === 'done' ? (
+                      <CheckCircle2 size={12} className="ok-ico" />
+                    ) : (
+                      <XCircle size={12} className="err-ico" />
+                    )}
+                    <Wrench size={11} />
+                    <strong>{tool.name}</strong>
+                    {argPreview && <code className="tool-arg-preview">{argPreview}</code>}
+                    <span className="tool-chevron">
+                      {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                    </span>
+                  </button>
+                  {open && (
+                    <div className="tool-card-body">
+                      <div className="tool-section-lbl">Arguments</div>
+                      <pre>{JSON.stringify(tool.args, null, 2)}</pre>
+                      {tool.output && (
+                        <>
+                          <div className="tool-section-lbl">Output</div>
+                          <pre>{tool.output.slice(0, 2200)}</pre>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {msg.error && <div className="chat-error-banner">{msg.error}</div>}
+
+        {msg.content && (
+          <MarkdownRenderer
+            content={msg.content}
+            onInsertCode={onInsertCode}
+            onApplyCode={onApplyCode}
+            onRunCommand={onRunCommand}
+          />
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <section className="nova-panel">
+      {/* Reactive Gingerbread Starr Nova Stage */}
+      <NovaStage
+        pose={pose}
+        onChangePose={onChangePose}
+        isThinking={isThinking}
+        isSpeaking={isSpeaking}
+        audioLevel={audioLevel}
+        statusLine={statusLine}
+        onSpeakGreeting={onSpeakText}
+        onStopSpeech={onStopSpeech}
+      />
+
+      {/* Mode, Session & OpenRouter Model Controls */}
+      <div className="nova-toolbar">
+        <div className="nova-mode-row">
+          <div className="segmented-toggle" role="group" aria-label="AI Mode">
+            <button
+              className={!settings.agentMode ? 'active' : ''}
+              onClick={() => onUpdateSettings({ agentMode: false })}
+              title="Chat Mode: Answers with copyable/applicable code"
+            >
+              Chat
+            </button>
+            <button
+              className={settings.agentMode ? 'active' : ''}
+              onClick={() => onUpdateSettings({ agentMode: true })}
+              title="Agent Mode: Nova reads/edits workspace files & runs Linux commands"
+            >
+              <Sparkles size={11} /> Agent
+            </button>
+          </div>
+
+          <div className="session-controls">
+            <select
+              className="session-select"
+              value={activeSessionId}
+              onChange={(e) => onSelectSession(e.target.value)}
+              title="Switch conversation"
+            >
+              {sessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.title}
+                </option>
+              ))}
+            </select>
+            <button className="icon-btn" onClick={onNewSession} title="New Chat Session">
+              <MessageSquarePlus size={14} />
+            </button>
+            {sessions.length > 1 && (
+              <button
+                className="icon-btn"
+                onClick={() => onDeleteSession(activeSessionId)}
+                title="Delete current chat"
+              >
+                <Trash2 size={13} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* OpenRouter Late-2026 Model Picker + Stealth Radar */}
+        <div className="model-picker-wrap" ref={modelPickerRef}>
+          <button
+            className="model-picker-trigger"
+            onClick={() => setModelMenuOpen((v) => !v)}
+            title={`Selected OpenRouter model: ${settings.selectedModel}`}
+          >
+            {currentModelInfo.isStealth ? (
+              <EyeOff size={13} className="stealth-ico" />
+            ) : currentModelInfo.isRecursive ? (
+              <Repeat2 size={13} className="recursive-ico" />
+            ) : (
+              <Bot size={13} />
+            )}
+            <span className="model-trigger-name">{currentModelInfo.name}</span>
+            {liveActiveStealthModels.length > 0 && (
+              <span
+                className="stealth-radar-pill"
+                title={`${liveActiveStealthModels.length} live Stealth preview model(s) detected on OpenRouter`}
+              >
+                <Radar size={10} /> {liveActiveStealthModels.length}
+              </span>
+            )}
+            <span className="model-trigger-id">{currentModelInfo.provider}</span>
+            <ChevronDown size={13} />
+          </button>
+          <button
+            className="icon-btn"
+            onClick={() => onOpenSettings('openrouter')}
+            title="OpenRouter API Key & Model Settings"
+          >
+            <Settings2 size={14} />
+          </button>
+
+          {modelMenuOpen && (
+            <div className="model-dropdown">
+              <div className="model-dropdown-top">
+                <input
+                  autoFocus
+                  value={modelSearch}
+                  onChange={(e) => setModelSearch(e.target.value)}
+                  placeholder="Search models or paste any slug (e.g. stealth/...)"
+                />
+                <button
+                  className="icon-btn"
+                  onClick={() => void loadLiveModels()}
+                  title="Sync full live OpenRouter catalog & scan for active Stealth models"
+                  disabled={loadingModels}
+                >
+                  <RefreshCw size={13} className={loadingModels ? 'spin' : ''} />
+                </button>
+              </div>
+
+              {/* Category Filter Pills */}
+              <div className="model-category-pills" role="tablist" aria-label="Model categories">
+                {MODEL_FILTER_TABS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={modelFilter === t.id}
+                    className={`model-cat-pill ${modelFilter === t.id ? 'active' : ''} ${
+                      t.id === 'stealth' && liveActiveStealthModels.length > 0 ? 'has-live-stealth' : ''
+                    }`}
+                    onClick={() => setModelFilter(t.id)}
+                  >
+                    {t.label}
+                    {t.id === 'stealth' && liveActiveStealthModels.length > 0 && (
+                      <span className="stealth-count-dot">{liveActiveStealthModels.length}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+
+              {/* Stealth Radar / Sync Telemetry Bar */}
+              {modelFilter === 'stealth' && (
+                <div className="stealth-radar-banner">
+                  <Radar size={13} className={loadingModels ? 'spin' : ''} />
+                  <div className="stealth-radar-copy">
+                    <strong>
+                      {liveActiveStealthModels.length > 0
+                        ? `${liveActiveStealthModels.length} Active Stealth Preview(s) Live!`
+                        : 'Stealth Radar Ready'}
+                    </strong>
+                    <span>
+                      {liveActiveStealthModels.length > 0
+                        ? 'Auto-discovered from OpenRouter live API + revealed stealth alumni below.'
+                        : 'Click refresh to scan live stealth/* drops, or pick revealed stealth alumni below.'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="mini-action-btn"
+                    onClick={() => void loadLiveModels()}
+                    disabled={loadingModels}
+                  >
+                    {loadingModels ? 'Scanning…' : 'Scan'}
+                  </button>
+                </div>
+              )}
+
+              {/* Custom slug shortcut & live catalog status */}
+              <div className="model-filter-row">
+                <span className="model-catalog-meta">
+                  {liveSyncedCount
+                    ? `Live synced: ${liveSyncedCount} OpenRouter models`
+                    : `Curated Nov 2026 catalog (${CURATED_OPENROUTER_MODELS.length} models)`}
+                </span>
+                {modelSearch.trim().includes('/') && (
+                  <button
+                    type="button"
+                    className="mini-action-btn"
+                    onClick={() => {
+                      onUpdateSettings({ selectedModel: modelSearch.trim() });
+                      setModelMenuOpen(false);
+                    }}
+                  >
+                    Use “{modelSearch.trim().slice(0, 26)}”
+                  </button>
+                )}
+              </div>
+
+              <div className="model-list">
+                {filteredModels.length === 0 ? (
+                  <div className="model-empty-row">
+                    No matching models. Type any <code>provider/model-slug</code> above to use it directly!
+                  </div>
+                ) : (
+                  filteredModels.map((m) => {
+                    const ctxLabel = formatContextLength(m.contextLength);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={`model-option ${m.id === settings.selectedModel ? 'selected' : ''}`}
+                        onClick={() => {
+                          onUpdateSettings({ selectedModel: m.id });
+                          setModelMenuOpen(false);
+                        }}
+                      >
+                        <div className="model-opt-main">
+                          <strong className="model-opt-title">{m.name}</strong>
+                          {m.tag && <span className={getTagClass(m)}>{m.tag}</span>}
+                        </div>
+                        {m.description && <div className="model-opt-desc">{m.description}</div>}
+                        <div className="model-opt-foot">
+                          <span className="model-opt-id">{m.id}</span>
+                          <span className="model-opt-specs">
+                            {ctxLabel && <span>{ctxLabel}</span>}
+                            {m.pricingLabel && <span className={m.free ? 'spec-free' : ''}>{m.pricingLabel}</span>}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* API Key Onboarding Banner when unset */}
+      {!hasApiKey && (
+        <div className="or-key-banner">
+          <KeyRound size={14} />
+          <div className="or-key-banner-text">
+            <strong>Connect OpenRouter API</strong>
+            <span>Add your OpenRouter key for Claude 5.5/Fable 5.2, GPT-6.2, Gemini 4, Recursive &amp; Stealth models.</span>
+          </div>
+          <button className="mini-action-btn" onClick={() => onOpenSettings('openrouter')}>
+            Add Key
+          </button>
+        </div>
+      )}
+
+      {/* Conversation Stream */}
+      <div className="chat-stream">
+        {messages.length === 0 ? (
+          <div className="chat-empty-state">
+            <div className="chat-empty-title">★ Ask Gingerbread Starr Nova</div>
+            <p>
+              {settings.agentMode
+                ? 'Agent Mode is ON — Nova can read & edit your files and execute real Linux terminal commands via OpenRouter tool calling!'
+                : 'Chat Mode is ON — ask questions, generate code, or switch to Agent Mode for autonomous edits.'}
+            </p>
+            <div className="starter-prompts">
+              {STARTER_PROMPTS.map((sp) => (
+                <button
+                  key={sp}
+                  className="starter-chip"
+                  onClick={() => setInput(sp)}
+                >
+                  <Sparkles size={11} />
+                  <span>{sp}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          messages.map(renderMessage)
+        )}
+        <div ref={scrollEndRef} />
+      </div>
+
+      {/* Context Chips + Composer */}
+      <form className="chat-composer" onSubmit={handleSubmit}>
+        <div className="context-chips">
+          <button
+            type="button"
+            className={`ctx-chip ${attachFile && activeFilePath ? 'on' : ''}`}
+            disabled={!activeFilePath}
+            onClick={() => setAttachFile((v) => !v)}
+            title={activeFilePath ? `Attach active file: ${activeFilePath}` : 'No file open'}
+          >
+            <Code2 size={11} /> {activeFilePath ? activeFilePath.split('/').pop() : 'No file'}
+          </button>
+          <button
+            type="button"
+            className={`ctx-chip ${attachSel && hasSelection ? 'on' : ''}`}
+            disabled={!hasSelection}
+            onClick={() => setAttachSel((v) => !v)}
+            title="Attach highlighted code selection"
+          >
+            @selection
+          </button>
+          <button
+            type="button"
+            className={`ctx-chip ${attachTerm ? 'on' : ''}`}
+            onClick={() => setAttachTerm((v) => !v)}
+            title="Attach recent Linux terminal output"
+          >
+            <Terminal size={11} /> @terminal
+          </button>
+          <button
+            type="button"
+            className={`ctx-chip ${attachTree ? 'on' : ''}`}
+            onClick={() => setAttachTree((v) => !v)}
+            title="Attach full workspace file list"
+          >
+            <FolderTree size={11} /> @files
+          </button>
+        </div>
+
+        <div className="composer-input-wrap">
+          <textarea
+            rows={2}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleSubmit();
+              }
+            }}
+            placeholder={
+              settings.agentMode
+                ? 'Tell Nova what to build, debug, or run in Linux... (Enter to send)'
+                : 'Ask Nova about your code... (Enter to send)'
+            }
+          />
+          <div className="composer-btns">
+            <button
+              type="button"
+              className={`icon-btn ${listening ? 'recording' : ''}`}
+              onClick={toggleVoiceInput}
+              title={listening ? 'Stop dictation' : 'Voice input (Speech-to-Text)'}
+            >
+              {listening ? <MicOff size={15} /> : <Mic size={15} />}
+            </button>
+            {isThinking ? (
+              <button
+                type="button"
+                className="send-btn stop"
+                onClick={onStopGeneration}
+                title="Stop generation"
+              >
+                <Square size={14} />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className="send-btn"
+                disabled={!input.trim()}
+                title="Send to OpenRouter"
+              >
+                <Send size={14} />
+              </button>
+            )}
+          </div>
+        </div>
+      </form>
+    </section>
+  );
+};

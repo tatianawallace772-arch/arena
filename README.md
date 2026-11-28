@@ -1,78 +1,36 @@
-# Interstate — a Google-Maps-style highway explorer
+# ★ Gingerbread Starr Nova's AI IDE
 
-An interactive map of the U.S. Interstate system built with **React 19**, **Leaflet**, and
-[OpenInterstate](https://openinterstate.org/) exit and place data. Standard OpenStreetMap tiles are
-the default basemap, with CARTO Voyager available as an optional style when configured.
+A full-stack, festive-crafted AI Code IDE powered by **OpenRouter API**, a dedicated **Fish Audio TTS Server**, **Monaco Editor (VS Code engine)**, **Live Web Preview**, **Git Source Control**, and a **Real Interactive Linux PTY Terminal**.
 
-![stack](https://img.shields.io/badge/React-19-blue) ![stack](https://img.shields.io/badge/Leaflet-1.9-blue)
+## Highlights
 
-## What it does
+- **OpenRouter AI Agent & Chat (Late-2026 Model Catalog + Live Stealth Radar)**:
+  - Curated late-2026 OpenRouter catalog across **Stealth** (live auto-discovery of active `stealth/*` previews + revealed alumni `meta/muse-ember`, `z-ai/glm-5.3-flash`, `minimax/minimax-m3.1-flash`), **Recursive** (`recursive/flint-v1.0:free`, `ricursiveAI/Ripple-65B-Preview`), **Frontier** (Claude Fable 5.2 / Opus 5.5 / Sonnet 5.5 / Haiku 5.5, GPT-6.2 Astra / Sol, GPT-6.1 Terra, GPT-6 Luna, Gemini 4 Carbon / Neon / Hydrogen / Argon, Grok 4.7), **Coding** (DeepSeek V4.1 Flash 1017, Kimi K3.1 Pro, Z.ai GLM-5.3, Tencent Hy4 / Hy4 Flash, Qwen4 Max, Thinking Machines Inkling / Inkling 2 Mini, MiniMax M3), **Free** (`:free` tiers across Recursive, Cohere North Mini Code, Inkling, Qwen 3.8, Gemma 4, NVIDIA Nemotron 3 Ultra / 3.5, Particle 1, ERNIE 5.5, Liquid LFM-3), and **Smart Routers** (`openrouter/auto`, `openrouter/free`).
+  - Automatic live sync against `GET https://openrouter.ai/api/v1/models` on boot with category filter pills (`All`, `Stealth`, `Recursive`, `Frontier`, `Coding`, `Free`, `Newest Live`, `Routers`) and custom slug support.
+  - Real streaming SSE responses, reasoning/thinking token disclosure, and multi-step **Agent Mode** tool calling (`list_files`, `read_file`, `write_file`, `edit_file`, `delete_file`, `search_files`, `run_terminal_command`).
+  - Context chips (`@active-file`, `@selection`, `@terminal`, `@files`), inline code-selection AI toolbar (Explain / Refactor / Fix / Speak), and one-click Insert / Apply / Run on every code block.
+- **Working Fish Audio TTS Server (`/api/fish/tts`)**:
+  - Dedicated Express backend proxy (and Vercel-ready serverless route `api/fish/tts.ts`) calling `https://api.fish.audio/v1/tts` with `Authorization: Bearer $FISH_AUDIO_API_KEY`, `model` header (`s2.1-pro-free` default + automatic 402 fallback), and Voice Reference ID (`805bcacfee884b78a1e70ce753346454`).
+  - Includes an in-memory LRU audio cache, real-time Web Audio frequency equalizer around Nova's portrait and inside the **Voice Studio** drawer, downloadable MP3 clips, and graceful Web Speech fallback when running in network-restricted sandboxes.
+- **Working Interactive Linux Terminal (`/ws/terminal`)**:
+  - Genuine Linux pseudo-terminal (`bash` over Python 3 stdlib `pty` + `termios` + `TIOCSWINSZ`) streamed over WebSocket to `xterm.js` with multi-tab shells, live resizing, ANSI colors, quick commands, and one-click **"Ask Nova"** terminal debugging.
+- **Pro IDE Workbench**:
+  - Bundled offline **Monaco Editor** with 3 custom themes (*Gingerbread Starr Dark*, *Peppermint Midnight*, *Frosted Cream Light*), multi-tab editing, Split Editor, Monaco Diff Viewer, Live HTML/CSS/JS Web Preview, File Explorer, Global Regex Search, Git Source Control, Bakery Templates, and Command Palette (`Ctrl+P` / `Ctrl+Shift+P`).
+- **Reactive Gingerbread Starr Nova Companion**:
+  - Features all 4 transparent character poses (*Idle*, *Coding Peace*, *Excited Building*, *Playful Celebration*) reacting live to AI reasoning, tool calls, and Fish Audio speech!
 
-| Feature | Notes |
-| --- | --- |
-| **Interstate network** | 643 corridors drawn as cased blue lines over an OSM basemap, with exit and place points rendered on a canvas overlay so 38k exits stay smooth. |
-| **Search** | Type `I-95 exit 123`, `Buc-ee's`, `Exit 4A`, or any place name. Exits and places come from the local OpenInterstate snapshot; everything else falls through to Photon (OSM) geocoding. |
-| **Exit card** | Services at the exit (gas, food, lodging, EV charging, rest area, park, dog park, travel center), nearby exits with distances, and one-tap directions. |
-| **Directions** | OSRM routing with drive / walk / bike profiles, turn-by-turn steps, a **Exits along route** tab, and GPX export. Includes a bundled Miami → Manhattan demo route so the panel works fully offline. |
-| **Exit guide** | Corridor picker plus northbound/southbound scrubbing of upcoming exits with per-exit service chips — the "read the road ahead" view. |
-| **Layers** | OpenStreetMap / CARTO Voyager / Satellite / Terrain basemaps, corridor, exit, place, rest-area and notable-place toggles, and a place-type filter. |
-| **Typography** | Switch between locally bundled Google Fonts (Inter, Manrope, Roboto Flex), or upload a custom WOFF2/WOFF/TTF/OTF font saved in this browser. |
-| **Deep links** | `?exit=<id>`, `?place=<id>`, and `?lat/&lon/&zoom` URL parameters restore the exact view. |
-| **Saved & recent** | Star exits and places; recent searches persist in `localStorage`. |
-
-## Getting started
+## Quick Start
 
 ```bash
+cp .env.example .env.local
+# Add FISH_AUDIO_API_KEY and optional OPENROUTER_API_KEY to .env.local
 npm install
-npm run dev        # http://localhost:5173
-npm run build      # typecheck + production bundle into dist/
-npm run preview    # serve the production build
+npm run dev        # Starts Express backend (:3001) + Vite frontend (:5173)
 ```
 
-Node 20+ is recommended. Everything runs client-side — there is no backend.
+For production:
 
-To enable CARTO Voyager, set `VITE_CARTO_API_KEY` in `.env.local` (see `.env.example`). The app
-builds the CARTO tile URL automatically and adds it to the map-style selector; OpenStreetMap stays
-the default. The key is included in browser requests, so restrict its allowed origins in the CARTO
-dashboard. Add the same variable to your deployment's build-time environment (for example,
-Vercel) to enable CARTO there.
-
-## Data
-
-The app ships a prebuilt snapshot in `public/data/`:
-
-| File | Contents |
-| --- | --- |
-| `interstates.eax` | Binary `EAX1` bundle: exits, places, and exit↔place links (12 MB). |
-| `corridors.eac` | Binary `EAC1` bundle: corridor geometry (2.3 MB). |
-| `restareas.json` | 1,338 rest areas with truck-parking counts (FHWA, public domain). |
-| `stations.json` | 19,679 fuel/charging stations keyed by OSM node id. |
-| `discover.json` | 1,620 notable places (CC0). |
-| `demo-route.json` | Sample Miami → Manhattan route used when OSRM is unreachable. |
-
-The binary parsers live in `src/data/parser.ts`; spatial indexing and search in `src/data/index.ts`.
-
-## Attribution
-
-- **Map data** © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License (ODbL).
-- **Exit & place data** © [OpenInterstate](https://openinterstate.org/).
-- **CARTO Voyager tiles** © [CARTO](https://carto.com/attributions) and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Satellite imagery © Esri; terrain tiles © OpenTopoMap.
-- **Routing** © OSRM, © OpenStreetMap contributors.
-- **Rest-area truck counts** — FHWA, public domain.
-
-## Project layout
-
+```bash
+npm run build
+npm start
 ```
-src/
-  App.tsx              root orchestrator: loading, search, panels, routing, share state
-  data/                binary parsers, spatial index, search
-  lib/                 geo helpers, routing client, corridor logic, shared types
-  components/          MapView, SearchBar, SearchResults, ExitCard, PlaceCard,
-                       LocationCard, DirectionsPanel, MapControls, FontPicker, DriveMode, overlays
-  styles/global.css    design tokens + map, marker, drive-mode and responsive styles
-```
-
-## License
-
-Code in this repository is released under the MIT license. Data retains the licenses listed
-above.
