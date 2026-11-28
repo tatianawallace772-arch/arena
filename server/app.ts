@@ -970,7 +970,7 @@ app.post('/api/inception/chat', async (req: Request, res: Response) => {
   const { baseUrl: _ignored, ...payload } = req.body || {};
 
   try {
-    const upstream = await fetch(`${baseUrl}/chat/completions`, {
+    let upstream = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -978,6 +978,19 @@ app.post('/api/inception/chat', async (req: Request, res: Response) => {
       },
       body: JSON.stringify(payload),
     });
+
+    // If a specific Mercury model rejects reasoning_effort (HTTP 400/422), retry cleanly without it
+    if ((upstream.status === 400 || upstream.status === 422) && 'reasoning_effort' in payload) {
+      const { reasoning_effort: _dropEffort, ...fallbackPayload } = payload;
+      upstream = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(fallbackPayload),
+      });
+    }
 
     if (!upstream.ok) {
       const errText = await upstream.text().catch(() => '');
@@ -988,6 +1001,7 @@ app.post('/api/inception/chat', async (req: Request, res: Response) => {
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache');
       res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
       const reader = upstream.body.getReader();
       try {
         while (true) {

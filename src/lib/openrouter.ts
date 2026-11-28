@@ -62,21 +62,9 @@ export const INCEPTION_CURATED_MODELS: OpenRouterModelOption[] = [
     apiBackend: 'inception',
     category: 'inception',
     tag: 'DIFFUSION',
-    description: '128K-context diffusion chat & tool-calling model (existing accounts)',
+    description: '128K-context diffusion chat & tool-calling model (50K max output)',
     pricingLabel: '$0.25 / $0.75',
     contextLength: 128000,
-    isInception: true,
-  },
-  {
-    id: 'mercury-edit-2',
-    name: 'Inception Mercury Edit 2',
-    provider: 'Inception Labs',
-    apiBackend: 'inception',
-    category: 'inception',
-    tag: 'DIFFUSION EDIT',
-    description: 'Specialized diffusion model for instant apply-edit & FIM code completions',
-    pricingLabel: '$0.25 / $0.75',
-    contextLength: 32000,
     isInception: true,
   },
 ];
@@ -711,6 +699,7 @@ interface RawOpenRouterModel {
   created?: number;
   context_length?: number;
   pricing?: { prompt?: string; completion?: string };
+  supported_endpoints?: string[];
 }
 
 export async function fetchLiveOpenRouterModels(
@@ -792,7 +781,13 @@ export async function fetchLiveInceptionModels(
 ): Promise<OpenRouterModelOption[]> {
   const cleanBase = (baseUrl || 'https://api.inceptionlabs.ai/v1').replace(/\/+$/, '');
   const mapList = (data: RawOpenRouterModel[]): OpenRouterModelOption[] =>
-    data.map((m) => {
+    data
+      .filter(
+        (m) =>
+          !Array.isArray(m.supported_endpoints) ||
+          m.supported_endpoints.includes('chat.completions')
+      )
+      .map((m) => {
       const promptPrice = formatPerMillion(m.pricing?.prompt);
       const completionPrice = formatPerMillion(m.pricing?.completion);
       const isFree = m.pricing?.prompt === '0' && m.pricing?.completion === '0';
