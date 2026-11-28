@@ -9,6 +9,8 @@ import {
   app,
   DEFAULT_FISH_MODEL,
   DEFAULT_FISH_VOICE_ID,
+  DEFAULT_INCEPTION_BASE_URL,
+  DEFAULT_INCEPTION_MODEL,
   getRootForMode,
   REPO_ROOT,
   WORKSPACE_SANDBOX,
@@ -124,6 +126,9 @@ server.listen(PORT, HOST, () => {
   console.log(`  • Workspace Sandbox : ${WORKSPACE_SANDBOX}`);
   console.log(
     `  • Fish Audio Server : ${process.env.FISH_AUDIO_API_KEY ? 'CONFIGURED' : 'NOT SET'} (voice ${DEFAULT_FISH_VOICE_ID}, model ${DEFAULT_FISH_MODEL})`
+  );
+  console.log(
+    `  • Inception Labs    : ${process.env.INCEPTION_API_KEY ? 'CONFIGURED' : 'NOT SET'} (${DEFAULT_INCEPTION_BASE_URL}, model ${DEFAULT_INCEPTION_MODEL})`
   );
   console.log(`  • Linux PTY Bridge  : ${PTY_BRIDGE_PATH}`);
 });

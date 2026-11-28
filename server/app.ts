@@ -27,6 +27,10 @@ if (!IS_VERCEL) {
 export const DEFAULT_FISH_VOICE_ID =
   process.env.FISH_AUDIO_VOICE_ID || '805bcacfee884b78a1e70ce753346454';
 export const DEFAULT_FISH_MODEL = process.env.FISH_AUDIO_MODEL || 's2.1-pro-free';
+export const DEFAULT_INCEPTION_BASE_URL = (
+  process.env.INCEPTION_BASE_URL || 'https://api.inceptionlabs.ai/v1'
+).replace(/\/+$/, '');
+export const DEFAULT_INCEPTION_MODEL = process.env.INCEPTION_MODEL || 'mercury-3';
 export const WORKSPACE_SANDBOX = IS_VERCEL
   ? path.join(os.tmpdir(), 'gingerbread-nova-workspace')
   : path.join(REPO_ROOT, 'workspace');
@@ -907,6 +911,165 @@ app.post('/api/openrouter/chat', async (req: Request, res: Response) => {
       error: info.isNetworkBlocked
         ? 'Server egress to OpenRouter is restricted in this sandbox — switching to Direct Browser OpenRouter mode.'
         : `OpenRouter proxy error: ${info.message}`,
+      code: info.isNetworkBlocked ? 'EGRESS_BLOCKED' : 'NETWORK_ERROR',
+    });
+  }
+});
+
+// --- Inception Labs Diffusion LLM Proxy (/api/inception/*) ---
+app.get('/api/inception/status', (_req: Request, res: Response) => {
+  const key = (process.env.INCEPTION_API_KEY || '').trim();
+  const masked = key ? `${key.slice(0, 8)}••••${key.slice(-4)}` : null;
+  res.json({
+    ok: true,
+    configured: Boolean(key),
+    keyPreview: masked,
+    baseUrl: DEFAULT_INCEPTION_BASE_URL,
+    defaultModel: DEFAULT_INCEPTION_MODEL,
+    endpoint: `${DEFAULT_INCEPTION_BASE_URL}/chat/completions`,
+  });
+});
+
+app.get('/api/inception/models', async (req: Request, res: Response) => {
+  const headerKey = String(req.headers['x-inception-key'] || '').trim();
+  const apiKey = headerKey || (process.env.INCEPTION_API_KEY || '').trim();
+  const baseUrl = String(req.query.baseUrl || DEFAULT_INCEPTION_BASE_URL).replace(/\/+$/, '');
+  if (!apiKey) {
+    return res.status(400).json({ error: 'INCEPTION_API_KEY is not configured', code: 'NO_API_KEY' });
+  }
+  try {
+    const upstream = await fetch(`${baseUrl}/models`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(15000),
+    });
+    const text = await upstream.text();
+    res.status(upstream.status);
+    res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
+    return res.send(text);
+  } catch (err) {
+    const info = classifyNetworkError(err);
+    return res.status(503).json({
+      error: info.message,
+      code: info.isNetworkBlocked ? 'EGRESS_BLOCKED' : 'NETWORK_ERROR',
+    });
+  }
+});
+
+app.post('/api/inception/chat', async (req: Request, res: Response) => {
+  const headerKey = String(req.headers['x-inception-key'] || '').trim();
+  const apiKey = headerKey || (process.env.INCEPTION_API_KEY || '').trim();
+  const baseUrl = String(req.body?.baseUrl || DEFAULT_INCEPTION_BASE_URL).replace(/\/+$/, '');
+
+  if (!apiKey) {
+    return res.status(400).json({
+      error: 'Inception Labs API key required. Set INCEPTION_API_KEY in .env.local / Vercel or Settings.',
+      code: 'NO_API_KEY',
+    });
+  }
+
+  const { baseUrl: _ignored, ...payload } = req.body || {};
+
+  try {
+    const upstream = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (!upstream.ok) {
+      const errText = await upstream.text().catch(() => '');
+      return res.status(upstream.status).send(errText);
+    }
+
+    if (payload.stream && upstream.body) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      const reader = upstream.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          res.write(Buffer.from(value));
+        }
+      } finally {
+        res.end();
+      }
+      return;
+    }
+
+    const json = await upstream.json();
+    return res.json(json);
+  } catch (err) {
+    const info = classifyNetworkError(err);
+    return res.status(503).json({
+      error: info.isNetworkBlocked
+        ? 'Server egress to api.inceptionlabs.ai is restricted in this sandbox (works natively on Vercel or local host).'
+        : `Inception Labs proxy error: ${info.message}`,
+      code: info.isNetworkBlocked ? 'EGRESS_BLOCKED' : 'NETWORK_ERROR',
+    });
+  }
+});
+
+// Inception Mercury Edit Apply / FIM helper endpoints
+app.post('/api/inception/apply', async (req: Request, res: Response) => {
+  const headerKey = String(req.headers['x-inception-key'] || '').trim();
+  const apiKey = headerKey || (process.env.INCEPTION_API_KEY || '').trim();
+  const baseUrl = String(req.body?.baseUrl || DEFAULT_INCEPTION_BASE_URL).replace(/\/+$/, '');
+  if (!apiKey) {
+    return res.status(400).json({ error: 'INCEPTION_API_KEY is not configured', code: 'NO_API_KEY' });
+  }
+  const { baseUrl: _ignored, ...payload } = req.body || {};
+  try {
+    const upstream = await fetch(`${baseUrl}/apply/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'mercury-edit-2', ...payload }),
+    });
+    const text = await upstream.text();
+    res.status(upstream.status);
+    res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
+    return res.send(text);
+  } catch (err) {
+    const info = classifyNetworkError(err);
+    return res.status(503).json({
+      error: info.message,
+      code: info.isNetworkBlocked ? 'EGRESS_BLOCKED' : 'NETWORK_ERROR',
+    });
+  }
+});
+
+app.post('/api/inception/fim', async (req: Request, res: Response) => {
+  const headerKey = String(req.headers['x-inception-key'] || '').trim();
+  const apiKey = headerKey || (process.env.INCEPTION_API_KEY || '').trim();
+  const baseUrl = String(req.body?.baseUrl || DEFAULT_INCEPTION_BASE_URL).replace(/\/+$/, '');
+  if (!apiKey) {
+    return res.status(400).json({ error: 'INCEPTION_API_KEY is not configured', code: 'NO_API_KEY' });
+  }
+  const { baseUrl: _ignored, ...payload } = req.body || {};
+  try {
+    const upstream = await fetch(`${baseUrl}/fim/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'mercury-edit-2', ...payload }),
+    });
+    const text = await upstream.text();
+    res.status(upstream.status);
+    res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
+    return res.send(text);
+  } catch (err) {
+    const info = classifyNetworkError(err);
+    return res.status(503).json({
+      error: info.message,
       code: info.isNetworkBlocked ? 'EGRESS_BLOCKED' : 'NETWORK_ERROR',
     });
   }

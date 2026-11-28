@@ -25,17 +25,22 @@ import {
   Volume2,
   Wrench,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import {
   CURATED_OPENROUTER_MODELS,
+  fetchLiveInceptionModels,
   fetchLiveOpenRouterModels,
   formatContextLength,
+  getAiBackendForModel,
   mergeCuratedWithLiveModels,
 } from '../lib/openrouter';
 import type {
   ChatMessage,
   ChatSession,
   IdeSettings,
+  InceptionReasoningEffort,
+  InceptionStatusData,
   NovaPose,
   OpenRouterModelOption,
 } from '../types';
@@ -52,6 +57,7 @@ interface NovaChatPanelProps {
   audioLevel: number;
   settings: IdeSettings;
   serverHasOpenRouterKey: boolean;
+  inceptionStatus: InceptionStatusData | null;
   activeFilePath: string | null;
   hasSelection: boolean;
   onSelectSession: (id: string) => void;
@@ -64,7 +70,7 @@ interface NovaChatPanelProps {
     attachments: { activeFile: boolean; selection: boolean; terminal: boolean; tree: boolean }
   ) => void;
   onStopGeneration: () => void;
-  onOpenSettings: (tab: 'openrouter' | 'fish' | 'editor' | 'workspace') => void;
+  onOpenSettings: (tab: 'inception' | 'openrouter' | 'fish' | 'editor' | 'workspace') => void;
   onSpeakText: (text: string) => void;
   onStopSpeech: () => void;
   onInsertCode: (code: string) => void;
@@ -74,6 +80,7 @@ interface NovaChatPanelProps {
 
 type ModelFilterTab =
   | 'all'
+  | 'inception'
   | 'stealth'
   | 'recursive'
   | 'frontier'
@@ -84,6 +91,7 @@ type ModelFilterTab =
 
 const MODEL_FILTER_TABS: Array<{ id: ModelFilterTab; label: string }> = [
   { id: 'all', label: 'All' },
+  { id: 'inception', label: 'Inception' },
   { id: 'stealth', label: 'Stealth' },
   { id: 'recursive', label: 'Recursive' },
   { id: 'frontier', label: 'Frontier' },
@@ -121,6 +129,7 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
   audioLevel,
   settings,
   serverHasOpenRouterKey,
+  inceptionStatus,
   activeFilePath,
   hasSelection,
   onSelectSession,
@@ -182,19 +191,29 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
   const loadLiveModels = useCallback(async () => {
     setLoadingModels(true);
     try {
-      const live = await fetchLiveOpenRouterModels(settings.openRouterKey, settings.openRouterBaseUrl);
-      if (live.length > 0) {
-        setAllModels(mergeCuratedWithLiveModels(live));
-        setLiveSyncedCount(live.length);
+      const [orRes, incRes] = await Promise.allSettled([
+        fetchLiveOpenRouterModels(settings.openRouterKey, settings.openRouterBaseUrl),
+        fetchLiveInceptionModels(settings.inceptionKey, settings.inceptionBaseUrl),
+      ]);
+      const liveOr = orRes.status === 'fulfilled' ? orRes.value : [];
+      const liveInc = incRes.status === 'fulfilled' ? incRes.value : [];
+      if (liveOr.length > 0 || liveInc.length > 0) {
+        setAllModels(mergeCuratedWithLiveModels(liveOr, liveInc));
+        setLiveSyncedCount(liveOr.length + liveInc.length);
       }
     } catch {
       // Keep curated late-2026 catalog if offline/blocked
     } finally {
       setLoadingModels(false);
     }
-  }, [settings.openRouterKey, settings.openRouterBaseUrl]);
+  }, [
+    settings.openRouterKey,
+    settings.openRouterBaseUrl,
+    settings.inceptionKey,
+    settings.inceptionBaseUrl,
+  ]);
 
-  // Silently sync live OpenRouter catalog (including any newly dropped stealth/* models) on mount
+  // Silently sync live OpenRouter + Inception Labs catalogs on mount
   useEffect(() => {
     void loadLiveModels();
   }, [loadLiveModels]);
@@ -208,14 +227,16 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
     const q = modelSearch.trim().toLowerCase();
     let list = allModels;
 
-    if (modelFilter === 'stealth') {
+    if (modelFilter === 'inception') {
+      list = allModels.filter((m) => m.isInception || m.apiBackend === 'inception' || m.category === 'inception');
+    } else if (modelFilter === 'stealth') {
       list = allModels.filter((m) => m.isStealth || m.category === 'stealth');
     } else if (modelFilter === 'recursive') {
       list = allModels.filter((m) => m.isRecursive || m.category === 'recursive');
     } else if (modelFilter === 'frontier') {
       list = allModels.filter((m) => m.category === 'frontier');
     } else if (modelFilter === 'coding') {
-      list = allModels.filter((m) => m.category === 'coding' || m.isRecursive);
+      list = allModels.filter((m) => m.category === 'coding' || m.isRecursive || m.isInception);
     } else if (modelFilter === 'free') {
       list = allModels.filter((m) => m.free);
     } else if (modelFilter === 'router') {
@@ -225,7 +246,7 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
         .filter((m) => (m.created || 0) > 0 || m.isLiveDiscovered)
         .sort((a, b) => (b.created || 0) - (a.created || 0));
       if (list.length === 0) {
-        list = allModels.filter((m) => m.tag?.includes('NOV') || m.isRecursive || m.isStealth);
+        list = allModels.filter((m) => m.tag?.includes('NOV') || m.isInception || m.isRecursive || m.isStealth);
       }
     }
 
@@ -310,6 +331,7 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
   };
 
   const getTagClass = (m: OpenRouterModelOption) => {
+    if (m.isInception || m.apiBackend === 'inception') return 'model-tag inception';
     if (m.isStealth && m.isLiveDiscovered) return 'model-tag stealth-live';
     if (m.isStealth) return 'model-tag stealth';
     if (m.isRecursive) return 'model-tag recursive';
@@ -318,7 +340,11 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
     return 'model-tag';
   };
 
-  const hasApiKey = Boolean(settings.openRouterKey.trim() || serverHasOpenRouterKey);
+  const activeBackend = getAiBackendForModel(settings.selectedModel, allModels);
+  const isInceptionActive = activeBackend === 'inception';
+  const hasActiveBackendKey = isInceptionActive
+    ? Boolean(settings.inceptionKey.trim() || inceptionStatus?.configured)
+    : Boolean(settings.openRouterKey.trim() || serverHasOpenRouterKey);
 
   const renderMessage = (msg: ChatMessage) => {
     const isUser = msg.role === 'user';
@@ -488,14 +514,16 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
           </div>
         </div>
 
-        {/* OpenRouter Late-2026 Model Picker + Stealth Radar */}
+        {/* Unified Inception Labs + OpenRouter Model Picker */}
         <div className="model-picker-wrap" ref={modelPickerRef}>
           <button
             className="model-picker-trigger"
             onClick={() => setModelMenuOpen((v) => !v)}
-            title={`Selected OpenRouter model: ${settings.selectedModel}`}
+            title={`Selected AI model (${isInceptionActive ? 'Inception Labs' : 'OpenRouter'}): ${settings.selectedModel}`}
           >
-            {currentModelInfo.isStealth ? (
+            {isInceptionActive ? (
+              <Zap size={13} className="inception-ico" />
+            ) : currentModelInfo.isStealth ? (
               <EyeOff size={13} className="stealth-ico" />
             ) : currentModelInfo.isRecursive ? (
               <Repeat2 size={13} className="recursive-ico" />
@@ -516,8 +544,8 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
           </button>
           <button
             className="icon-btn"
-            onClick={() => onOpenSettings('openrouter')}
-            title="OpenRouter API Key & Model Settings"
+            onClick={() => onOpenSettings(isInceptionActive ? 'inception' : 'openrouter')}
+            title={isInceptionActive ? 'Inception Labs API & Reasoning Settings' : 'OpenRouter API Key & Model Settings'}
           >
             <Settings2 size={14} />
           </button>
@@ -593,10 +621,10 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
               <div className="model-filter-row">
                 <span className="model-catalog-meta">
                   {liveSyncedCount
-                    ? `Live synced: ${liveSyncedCount} OpenRouter models`
+                    ? `Live synced: ${liveSyncedCount} models (Inception + OpenRouter)`
                     : `Curated Nov 2026 catalog (${CURATED_OPENROUTER_MODELS.length} models)`}
                 </span>
-                {modelSearch.trim().includes('/') && (
+                {(modelSearch.trim().includes('/') || modelSearch.trim().toLowerCase().startsWith('mercury')) && (
                   <button
                     type="button"
                     className="mini-action-btn"
@@ -648,17 +676,44 @@ export const NovaChatPanel: React.FC<NovaChatPanelProps> = ({
             </div>
           )}
         </div>
+        {/* Inception Diffusion Reasoning Effort Strip */}
+        {isInceptionActive && (
+          <div className="inception-effort-bar">
+            <span className="inception-effort-lbl">
+              <Zap size={11} className="inception-ico" /> Diffusion Effort
+            </span>
+            <div className="inception-effort-pills">
+              {(['instant', 'low', 'medium', 'high'] as InceptionReasoningEffort[]).map((lvl) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  className={settings.inceptionReasoningEffort === lvl ? 'active' : ''}
+                  onClick={() => onUpdateSettings({ inceptionReasoningEffort: lvl })}
+                >
+                  {lvl}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* API Key Onboarding Banner when unset */}
-      {!hasApiKey && (
+      {/* API Key Onboarding Banner when active provider is unset */}
+      {!hasActiveBackendKey && (
         <div className="or-key-banner">
           <KeyRound size={14} />
           <div className="or-key-banner-text">
-            <strong>Connect OpenRouter API</strong>
-            <span>Add your OpenRouter key for Claude 5.5/Fable 5.2, GPT-6.2, Gemini 4, Recursive &amp; Stealth models.</span>
+            <strong>{isInceptionActive ? 'Connect Inception Labs API' : 'Connect OpenRouter API'}</strong>
+            <span>
+              {isInceptionActive
+                ? 'Add your Inception API key for 1,068 tok/s Mercury 3 diffusion models.'
+                : 'Add your OpenRouter key for Claude 5.5/Fable 5.2, GPT-6.2, Gemini 4, Recursive & Stealth models.'}
+            </span>
           </div>
-          <button className="mini-action-btn" onClick={() => onOpenSettings('openrouter')}>
+          <button
+            className="mini-action-btn"
+            onClick={() => onOpenSettings(isInceptionActive ? 'inception' : 'openrouter')}
+          >
             Add Key
           </button>
         </div>

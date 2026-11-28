@@ -1,11 +1,15 @@
 import type {
+  AiBackend,
+  InceptionReasoningEffort,
   OpenRouterModelCategory,
   OpenRouterModelOption,
   OpenRouterRoute,
   PersonaMode,
 } from '../types';
 
+export const DEFAULT_INCEPTION_MODEL = 'mercury-3';
 export const DEFAULT_OPENROUTER_MODEL = 'anthropic/claude-sonnet-5.5';
+export const DEFAULT_AI_MODEL = DEFAULT_INCEPTION_MODEL;
 
 /** Automatically migrates saved settings from older pre-late-2026 default IDs */
 export const LEGACY_MODEL_MIGRATION: Record<string, string> = {
@@ -26,7 +30,61 @@ export const LEGACY_MODEL_MIGRATION: Record<string, string> = {
   'google/gemini-2.0-flash-exp:free': 'google/gemma-4-31b-it:free',
 };
 
+export const INCEPTION_CURATED_MODELS: OpenRouterModelOption[] = [
+  {
+    id: 'mercury-3',
+    name: 'Inception Mercury 3',
+    provider: 'Inception Labs',
+    apiBackend: 'inception',
+    category: 'inception',
+    tag: 'DIFFUSION • 1,068 tok/s',
+    description: 'Flagship Oct 2026 diffusion LLM · 1M context, parallel decoding, tools & reasoning effort',
+    pricingLabel: '$0.10 / $0.35',
+    contextLength: 1000000,
+    isInception: true,
+  },
+  {
+    id: 'mercury-2.5',
+    name: 'Inception Mercury 2.5',
+    provider: 'Inception Labs',
+    apiBackend: 'inception',
+    category: 'inception',
+    tag: 'DIFFUSION • 1,107 tok/s',
+    description: '260K-context reasoning diffusion LLM (existing Inception accounts)',
+    pricingLabel: '$0.20 / $0.75',
+    contextLength: 260000,
+    isInception: true,
+  },
+  {
+    id: 'mercury-2',
+    name: 'Inception Mercury 2',
+    provider: 'Inception Labs',
+    apiBackend: 'inception',
+    category: 'inception',
+    tag: 'DIFFUSION',
+    description: '128K-context diffusion chat & tool-calling model (existing accounts)',
+    pricingLabel: '$0.25 / $0.75',
+    contextLength: 128000,
+    isInception: true,
+  },
+  {
+    id: 'mercury-edit-2',
+    name: 'Inception Mercury Edit 2',
+    provider: 'Inception Labs',
+    apiBackend: 'inception',
+    category: 'inception',
+    tag: 'DIFFUSION EDIT',
+    description: 'Specialized diffusion model for instant apply-edit & FIM code completions',
+    pricingLabel: '$0.25 / $0.75',
+    contextLength: 32000,
+    isInception: true,
+  },
+];
+
 export const CURATED_OPENROUTER_MODELS: OpenRouterModelOption[] = [
+  // ── INCEPTION LABS (DIRECT API: api.inceptionlabs.ai/v1) ───────────────────
+  ...INCEPTION_CURATED_MODELS,
+
   // ── RECURSIVE MODELS ───────────────────────────────────────────────────────
   {
     id: 'recursive/flint-v1.0:free',
@@ -485,6 +543,18 @@ export function isStealthModelId(id: string, name = ''): boolean {
   );
 }
 
+export function isInceptionModelId(id: string): boolean {
+  const lower = id.trim().toLowerCase();
+  if (!lower || lower.includes('/')) return false;
+  return lower.startsWith('mercury') || lower.startsWith('inception');
+}
+
+export function getAiBackendForModel(id: string, knownModels?: OpenRouterModelOption[]): AiBackend {
+  const match = knownModels?.find((m) => m.id === id);
+  if (match?.apiBackend) return match.apiBackend;
+  return isInceptionModelId(id) ? 'inception' : 'openrouter';
+}
+
 export function isRecursiveModelId(id: string, name = ''): boolean {
   const lowerId = id.toLowerCase();
   const lowerName = name.toLowerCase();
@@ -716,22 +786,87 @@ export async function fetchLiveOpenRouterModels(
   }
 }
 
+export async function fetchLiveInceptionModels(
+  apiKey: string,
+  baseUrl: string
+): Promise<OpenRouterModelOption[]> {
+  const cleanBase = (baseUrl || 'https://api.inceptionlabs.ai/v1').replace(/\/+$/, '');
+  const mapList = (data: RawOpenRouterModel[]): OpenRouterModelOption[] =>
+    data.map((m) => {
+      const promptPrice = formatPerMillion(m.pricing?.prompt);
+      const completionPrice = formatPerMillion(m.pricing?.completion);
+      const isFree = m.pricing?.prompt === '0' && m.pricing?.completion === '0';
+      const pricingLabel = isFree
+        ? 'FREE'
+        : promptPrice && completionPrice
+        ? `${promptPrice} / ${completionPrice}`
+        : undefined;
+      return {
+        id: m.id,
+        name: m.name || m.id,
+        provider: 'Inception Labs',
+        apiBackend: 'inception',
+        category: 'inception',
+        tag: m.id === 'mercury-3' ? 'DIFFUSION • 1,068 tok/s' : 'INCEPTION LIVE',
+        description: m.description ? m.description.replace(/\s+/g, ' ').trim().slice(0, 120) : undefined,
+        pricingLabel,
+        contextLength: m.context_length,
+        free: isFree,
+        isInception: true,
+        isLiveDiscovered: true,
+        created: m.created,
+      };
+    });
+
+  // Prefer server proxy first (so pre-configured server INCEPTION_API_KEY works cleanly on Vercel)
+  try {
+    const res = await fetch(`/api/inception/models?baseUrl=${encodeURIComponent(cleanBase)}`, {
+      headers: apiKey.trim() ? { 'x-inception-key': apiKey.trim() } : {},
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { data?: RawOpenRouterModel[] };
+      if (Array.isArray(json.data) && json.data.length > 0) return mapList(json.data);
+    }
+  } catch {
+    // fallback to browser direct if user supplied key
+  }
+
+  if (apiKey.trim()) {
+    const res = await fetch(`${cleanBase}/models`, {
+      headers: { Authorization: `Bearer ${apiKey.trim()}` },
+    });
+    if (!res.ok) throw new Error(`Inception HTTP ${res.status}`);
+    const json = (await res.json()) as { data?: RawOpenRouterModel[] };
+    return mapList(json.data || []);
+  }
+
+  return [];
+}
+
 /**
- * Merges live OpenRouter models with our late-2026 curated catalog:
+ * Merges live OpenRouter & Inception Labs models with our late-2026 curated catalog:
  * 1. Newly discovered LIVE stealth/* models bubble straight to the top!
- * 2. Curated models inherit live context lengths & timestamps when matched.
- * 3. Newly discovered Recursive models sit alongside curated Recursive picks.
- * 4. Remaining live models are sorted newest-first by `created` timestamp.
+ * 2. Curated Inception Labs & OpenRouter models inherit live context lengths & timestamps.
+ * 3. Newly discovered Inception & Recursive models sit right beside their curated picks.
+ * 4. Remaining live OpenRouter models are sorted newest-first by `created` timestamp.
  */
-export function mergeCuratedWithLiveModels(live: OpenRouterModelOption[]): OpenRouterModelOption[] {
-  const liveMap = new Map(live.map((m) => [m.id, m]));
+export function mergeCuratedWithLiveModels(
+  liveOpenRouter: OpenRouterModelOption[],
+  liveInception: OpenRouterModelOption[] = []
+): OpenRouterModelOption[] {
+  const combinedLive = [...liveInception, ...liveOpenRouter];
+  const liveMap = new Map(combinedLive.map((m) => [m.id, m]));
   const curatedIds = new Set(CURATED_OPENROUTER_MODELS.map((m) => m.id));
 
-  const liveActiveStealth = live
+  const liveActiveStealth = liveOpenRouter
     .filter((m) => m.isStealth && !curatedIds.has(m.id))
     .sort((a, b) => (b.created || 0) - (a.created || 0));
 
-  const liveNewRecursive = live
+  const liveNewInception = liveInception
+    .filter((m) => !curatedIds.has(m.id))
+    .sort((a, b) => (b.created || 0) - (a.created || 0));
+
+  const liveNewRecursive = liveOpenRouter
     .filter((m) => m.isRecursive && !m.isStealth && !curatedIds.has(m.id))
     .sort((a, b) => (b.created || 0) - (a.created || 0));
 
@@ -748,20 +883,31 @@ export function mergeCuratedWithLiveModels(live: OpenRouterModelOption[]): OpenR
 
   const usedIds = new Set<string>([
     ...liveActiveStealth.map((m) => m.id),
+    ...liveNewInception.map((m) => m.id),
     ...liveNewRecursive.map((m) => m.id),
     ...enrichedCurated.map((m) => m.id),
   ]);
 
-  const remainingLiveNewest = live
+  const remainingLiveNewest = liveOpenRouter
     .filter((m) => !usedIds.has(m.id))
     .sort((a, b) => (b.created || 0) - (a.created || 0));
 
-  return [...liveActiveStealth, ...liveNewRecursive, ...enrichedCurated, ...remainingLiveNewest];
+  return [
+    ...liveActiveStealth,
+    ...liveNewInception,
+    ...liveNewRecursive,
+    ...enrichedCurated,
+    ...remainingLiveNewest,
+  ];
 }
 
 export async function streamOpenRouterCompletion(params: {
+  apiBackend?: AiBackend;
   apiKey: string;
   baseUrl: string;
+  inceptionKey?: string;
+  inceptionBaseUrl?: string;
+  inceptionReasoningEffort?: InceptionReasoningEffort;
   route: OpenRouterRoute;
   model: string;
   messages: ORMessage[];
@@ -771,7 +917,15 @@ export async function streamOpenRouterCompletion(params: {
   signal?: AbortSignal;
   onToken?: (contentSoFar: string, reasoningSoFar: string) => void;
 }): Promise<StreamTurnResult> {
-  const cleanBase = (params.baseUrl || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
+  const backend: AiBackend = params.apiBackend || (isInceptionModelId(params.model) ? 'inception' : 'openrouter');
+  const isInception = backend === 'inception';
+
+  const cleanBase = isInception
+    ? (params.inceptionBaseUrl || 'https://api.inceptionlabs.ai/v1').replace(/\/+$/, '')
+    : (params.baseUrl || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
+
+  const browserKey = (isInception ? params.inceptionKey || '' : params.apiKey || '').trim();
+
   const payload: Record<string, unknown> = {
     model: params.model,
     messages: params.messages,
@@ -779,34 +933,44 @@ export async function streamOpenRouterCompletion(params: {
     max_tokens: params.maxTokens,
     stream: true,
   };
+  if (isInception && params.inceptionReasoningEffort && !params.model.includes('edit')) {
+    payload.reasoning_effort = params.inceptionReasoningEffort;
+  }
   if (params.tools && params.tools.length > 0) {
     payload.tools = params.tools;
     payload.tool_choice = 'auto';
   }
 
   const doDirect = () => {
-    if (!params.apiKey.trim()) {
-      throw new Error('OpenRouter API key is missing. Open Settings (⚙) and enter your OpenRouter key (sk-or-v1-...).');
+    if (!browserKey) {
+      throw new Error(
+        isInception
+          ? 'Inception Labs API key is missing. Configure INCEPTION_API_KEY on the server or enter it in Settings → Inception Labs.'
+          : 'OpenRouter API key is missing. Open Settings (⚙) and enter your OpenRouter key (sk-or-v1-...).'
+      );
+    }
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${browserKey}`,
+      'Content-Type': 'application/json',
+    };
+    if (!isInception) {
+      headers['HTTP-Referer'] = window.location.origin;
+      headers['X-Title'] = "Gingerbread Starr Nova's AI IDE";
     }
     return fetch(`${cleanBase}/chat/completions`, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${params.apiKey.trim()}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': window.location.origin,
-        'X-Title': "Gingerbread Starr Nova's AI IDE",
-      },
+      headers,
       body: JSON.stringify(payload),
       signal: params.signal,
     });
   };
 
   const doProxy = () =>
-    fetch('/api/openrouter/chat', {
+    fetch(isInception ? '/api/inception/chat' : '/api/openrouter/chat', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(params.apiKey.trim() ? { 'x-openrouter-key': params.apiKey.trim() } : {}),
+        ...(browserKey ? { [isInception ? 'x-inception-key' : 'x-openrouter-key']: browserKey } : {}),
       },
       body: JSON.stringify({ ...payload, baseUrl: cleanBase }),
       signal: params.signal,
@@ -818,7 +982,7 @@ export async function streamOpenRouterCompletion(params: {
   } else if (params.route === 'proxy') {
     res = await doProxy();
   } else {
-    if (params.apiKey.trim()) {
+    if (browserKey) {
       try {
         res = await doDirect();
       } catch (err) {
@@ -832,7 +996,7 @@ export async function streamOpenRouterCompletion(params: {
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    let msg = `OpenRouter HTTP ${res.status}`;
+    let msg = `${isInception ? 'Inception Labs' : 'OpenRouter'} HTTP ${res.status}`;
     try {
       const parsed = JSON.parse(errText);
       msg = parsed?.error?.message || parsed?.error || msg;

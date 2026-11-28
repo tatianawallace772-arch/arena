@@ -1,9 +1,12 @@
 # ★ Gingerbread Starr Nova's AI IDE
 
-A full-stack, festive-crafted AI Code IDE powered by **OpenRouter API**, a dedicated **Fish Audio TTS Server**, **Monaco Editor (VS Code engine)**, **Live Web Preview**, **Git Source Control**, and a **Real Interactive Linux PTY Terminal**.
+A full-stack, festive-crafted AI Code IDE powered by **Inception Labs (Mercury 3 Diffusion LLMs)**, **OpenRouter API**, a dedicated **Fish Audio TTS Server**, **Monaco Editor (VS Code engine)**, **Live Web Preview**, **Git Source Control**, and a **Real Interactive Linux PTY Terminal**.
 
 ## Highlights
 
+- **Inception Labs Diffusion LLMs (`https://api.inceptionlabs.ai/v1`)**:
+  - First-class backend proxy & streaming SSE integration (`/api/inception/status`, `/api/inception/models`, `/api/inception/chat`, `/api/inception/apply`, `/api/inception/fim`) plus direct browser fallback.
+  - Default flagship **Mercury 3 (`mercury-3`)** running at ~1,068 tok/s with a 1M token context window, native IDE tool calling, and inline **Diffusion Reasoning Effort** (`instant` / `low` / `medium` / `high`), alongside `mercury-2.5`, `mercury-2`, `mercury-edit-2`, and live model discovery.
 - **OpenRouter AI Agent & Chat (Late-2026 Model Catalog + Live Stealth Radar)**:
   - Curated late-2026 OpenRouter catalog across **Stealth** (live auto-discovery of active `stealth/*` previews + revealed alumni `meta/muse-ember`, `z-ai/glm-5.3-flash`, `minimax/minimax-m3.1-flash`), **Recursive** (`recursive/flint-v1.0:free`, `ricursiveAI/Ripple-65B-Preview`), **Frontier** (Claude Fable 5.2 / Opus 5.5 / Sonnet 5.5 / Haiku 5.5, GPT-6.2 Astra / Sol, GPT-6.1 Terra, GPT-6 Luna, Gemini 4 Carbon / Neon / Hydrogen / Argon, Grok 4.7), **Coding** (DeepSeek V4.1 Flash 1017, Kimi K3.1 Pro, Z.ai GLM-5.3, Tencent Hy4 / Hy4 Flash, Qwen4 Max, Thinking Machines Inkling / Inkling 2 Mini, MiniMax M3), **Free** (`:free` tiers across Recursive, Cohere North Mini Code, Inkling, Qwen 3.8, Gemma 4, NVIDIA Nemotron 3 Ultra / 3.5, Particle 1, ERNIE 5.5, Liquid LFM-3), and **Smart Routers** (`openrouter/auto`, `openrouter/free`).
   - Automatic live sync against `GET https://openrouter.ai/api/v1/models` on boot with category filter pills (`All`, `Stealth`, `Recursive`, `Frontier`, `Coding`, `Free`, `Newest Live`, `Routers`) and custom slug support.
@@ -23,7 +26,7 @@ A full-stack, festive-crafted AI Code IDE powered by **OpenRouter API**, a dedic
 
 ```bash
 cp .env.example .env.local
-# Add FISH_AUDIO_API_KEY and optional OPENROUTER_API_KEY to .env.local
+# Add INCEPTION_API_KEY, FISH_AUDIO_API_KEY, and optional OPENROUTER_API_KEY to .env.local
 npm install
 npm run dev        # Starts Express backend (:3001) + Vite frontend (:5173)
 ```

@@ -5,6 +5,8 @@ export type SidebarTab = 'files' | 'search' | 'git' | 'voice' | 'tools';
 export type CenterViewMode = 'editor' | 'split' | 'preview' | 'diff';
 export type OpenRouterRoute = 'auto' | 'direct' | 'proxy';
 export type PersonaMode = 'nova' | 'balanced' | 'concise';
+export type AiBackend = 'openrouter' | 'inception';
+export type InceptionReasoningEffort = 'instant' | 'low' | 'medium' | 'high';
 
 export interface FileTreeNode {
   name: string;
@@ -119,7 +121,17 @@ export interface ChatSession {
   messages: ChatMessage[];
 }
 
+export interface InceptionStatusData {
+  ok: boolean;
+  configured: boolean;
+  keyPreview: string | null;
+  baseUrl: string;
+  defaultModel: string;
+  endpoint: string;
+}
+
 export type OpenRouterModelCategory =
+  | 'inception'
   | 'stealth'
   | 'recursive'
   | 'frontier'
@@ -132,6 +144,7 @@ export interface OpenRouterModelOption {
   id: string;
   name: string;
   provider: string;
+  apiBackend?: AiBackend;
   category?: OpenRouterModelCategory;
   tag?: string;
   description?: string;
@@ -140,6 +153,7 @@ export interface OpenRouterModelOption {
   free?: boolean;
   isStealth?: boolean;
   isRecursive?: boolean;
+  isInception?: boolean;
   isLiveDiscovered?: boolean;
   created?: number;
 }
@@ -154,6 +168,11 @@ export interface IdeSettings {
   personaMode: PersonaMode;
   temperature: number;
   maxTokens: number;
+
+  // Inception Labs (Mercury Diffusion LLMs)
+  inceptionKey: string;
+  inceptionBaseUrl: string;
+  inceptionReasoningEffort: InceptionReasoningEffort;
 
   // Fish Audio TTS
   fishApiKey: string;

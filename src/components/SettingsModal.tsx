@@ -9,16 +9,24 @@ import {
   RefreshCw,
   Volume2,
   X,
+  Zap,
 } from 'lucide-react';
 import { resetStarterWorkspace } from '../lib/api';
-import { fetchLiveOpenRouterModels } from '../lib/openrouter';
-import type { FishStatusData, IdeSettings, ThemeId } from '../types';
+import { fetchLiveInceptionModels, fetchLiveOpenRouterModels } from '../lib/openrouter';
+import type {
+  FishStatusData,
+  IdeSettings,
+  InceptionReasoningEffort,
+  InceptionStatusData,
+  ThemeId,
+} from '../types';
 
 interface SettingsModalProps {
   open: boolean;
-  initialTab: 'openrouter' | 'fish' | 'editor' | 'workspace';
+  initialTab: 'inception' | 'openrouter' | 'fish' | 'editor' | 'workspace';
   settings: IdeSettings;
   fishStatus: FishStatusData | null;
+  inceptionStatus: InceptionStatusData | null;
   serverHasOpenRouterKey: boolean;
   onClose: () => void;
   onUpdateSettings: (patch: Partial<IdeSettings>) => void;
@@ -32,6 +40,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialTab,
   settings,
   fishStatus,
+  inceptionStatus,
   serverHasOpenRouterKey,
   onClose,
   onUpdateSettings,
@@ -41,9 +50,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [tab, setTab] = useState(initialTab);
   const [showOrKey, setShowOrKey] = useState(false);
+  const [showIncKey, setShowIncKey] = useState(false);
   const [showFishKey, setShowFishKey] = useState(false);
   const [testingOr, setTestingOr] = useState(false);
   const [orTestMsg, setOrTestMsg] = useState<string | null>(null);
+  const [testingInc, setTestingInc] = useState(false);
+  const [incTestMsg, setIncTestMsg] = useState<string | null>(null);
 
   React.useEffect(() => {
     setTab(initialTab);
@@ -68,6 +80,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const testInception = async () => {
+    setTestingInc(true);
+    setIncTestMsg(null);
+    try {
+      const models = await fetchLiveInceptionModels(settings.inceptionKey, settings.inceptionBaseUrl);
+      const ids = models.map((m) => m.id).join(', ');
+      const summary = models.length > 0 ? `${models.length} model(s): ${ids}` : 'Connected (0 models returned)';
+      setIncTestMsg(`Connected! ${summary}`);
+      onNotify('success', 'Inception Labs connected', summary);
+    } catch (err) {
+      setIncTestMsg(`Connection failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setTestingInc(false);
+    }
+  };
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-dialog settings-dialog" onClick={(e) => e.stopPropagation()}>
@@ -76,7 +104,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <img src="/nova/nova-idle.png" alt="Nova" className="modal-nova-ico" />
             <div>
               <h2>Gingerbread Starr Nova IDE Settings</h2>
-              <p>Configure OpenRouter AI, Fish Audio Voice Server, Monaco Editor &amp; Workspace</p>
+              <p>Configure Inception Labs, OpenRouter AI, Fish Audio Voice Server, Monaco Editor &amp; Workspace</p>
             </div>
           </div>
           <button className="icon-btn" onClick={onClose} title="Close Settings">
@@ -86,6 +114,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         <div className="settings-layout">
           <nav className="settings-nav">
+            <button className={tab === 'inception' ? 'active' : ''} onClick={() => setTab('inception')}>
+              <Zap size={15} /> Inception Labs
+            </button>
             <button className={tab === 'openrouter' ? 'active' : ''} onClick={() => setTab('openrouter')}>
               <KeyRound size={15} /> OpenRouter API
             </button>
@@ -101,6 +132,92 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </nav>
 
           <div className="settings-body">
+            {tab === 'inception' && (
+              <div className="settings-group">
+                <h3>Inception Labs Diffusion LLMs (Mercury 3)</h3>
+                <p className="settings-hint">
+                  Ultra-fast parallel-decoding diffusion models via{' '}
+                  <code>https://api.inceptionlabs.ai/v1</code> — including flagship{' '}
+                  <strong>Mercury 3</strong> (1,068 tok/s, 1M context, native tool calling) and{' '}
+                  <strong>Mercury Edit 2</strong>.
+                </p>
+
+                <div className="server-badge-card">
+                  <CheckCircle2 size={15} className="ok-ico" />
+                  <div>
+                    <strong>
+                      Server Key:{' '}
+                      {inceptionStatus?.configured
+                        ? `Pre-loaded from server env (${inceptionStatus.keyPreview})`
+                        : 'Not set in server env'}
+                    </strong>
+                    <div className="sub-note">
+                      Endpoint: <code>{inceptionStatus?.endpoint || 'https://api.inceptionlabs.ai/v1/chat/completions'}</code>
+                    </div>
+                  </div>
+                </div>
+
+                <label className="field-label">
+                  Optional Browser API Key Override (leave blank to use server key securely)
+                  <div className="secret-input-row">
+                    <input
+                      type={showIncKey ? 'text' : 'password'}
+                      value={settings.inceptionKey}
+                      onChange={(e) => onUpdateSettings({ inceptionKey: e.target.value })}
+                      placeholder="sk_... (optional override)"
+                    />
+                    <button type="button" className="icon-btn" onClick={() => setShowIncKey((v) => !v)}>
+                      {showIncKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                  </div>
+                </label>
+
+                <div className="two-col">
+                  <label className="field-label">
+                    Inception Base URL
+                    <input
+                      value={settings.inceptionBaseUrl}
+                      onChange={(e) => onUpdateSettings({ inceptionBaseUrl: e.target.value })}
+                      placeholder="https://api.inceptionlabs.ai/v1"
+                    />
+                  </label>
+
+                  <label className="field-label">
+                    Mercury Reasoning Effort
+                    <select
+                      value={settings.inceptionReasoningEffort}
+                      onChange={(e) =>
+                        onUpdateSettings({
+                          inceptionReasoningEffort: e.target.value as InceptionReasoningEffort,
+                        })
+                      }
+                    >
+                      <option value="instant">instant (Fastest — 1,000+ tok/s)</option>
+                      <option value="low">low (Fast coding)</option>
+                      <option value="medium">medium (Balanced reasoning)</option>
+                      <option value="high">high (Deepest reasoning)</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div className="settings-action-row">
+                  <button className="primary-btn" onClick={testInception} disabled={testingInc}>
+                    <RefreshCw size={13} className={testingInc ? 'spin' : ''} /> Test Inception Connection
+                  </button>
+                  <button
+                    className="secondary-btn"
+                    onClick={() => {
+                      onUpdateSettings({ selectedModel: 'mercury-3' });
+                      onNotify('success', 'Switched to Inception Mercury 3');
+                    }}
+                  >
+                    <Zap size={13} /> Use mercury-3 Now
+                  </button>
+                  {incTestMsg && <span className="test-feedback">{incTestMsg}</span>}
+                </div>
+              </div>
+            )}
+
             {tab === 'openrouter' && (
               <div className="settings-group">
                 <h3>OpenRouter API Gateway</h3>

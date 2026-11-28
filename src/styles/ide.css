@@ -2052,6 +2052,59 @@ kbd {
   color: var(--accent-mint);
   flex-shrink: 0;
 }
+.inception-ico {
+  color: #38bdf8;
+  flex-shrink: 0;
+}
+.inception-effort-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+}
+.inception-effort-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #7dd3fc;
+}
+[data-theme='frosted-cream-light'] .inception-effort-lbl {
+  color: #0369a1;
+}
+.inception-effort-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.inception-effort-pills button {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: capitalize;
+  cursor: pointer;
+}
+.inception-effort-pills button:hover {
+  color: var(--text-primary);
+  border-color: rgba(56, 189, 248, 0.55);
+}
+.inception-effort-pills button.active {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: #38bdf8;
+  color: #e0f2fe;
+}
+[data-theme='frosted-cream-light'] .inception-effort-pills button.active {
+  color: #0369a1;
+}
 .stealth-radar-banner {
   display: flex;
   align-items: center;
@@ -2173,6 +2226,11 @@ kbd {
   background: var(--accent-emerald-soft);
   color: var(--accent-emerald);
 }
+.model-tag.inception {
+  background: rgba(56, 189, 248, 0.2);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #7dd3fc;
+}
 .model-tag.stealth-live {
   background: rgba(168, 85, 247, 0.26);
   border: 1px solid rgba(216, 180, 254, 0.65);
@@ -2189,6 +2247,9 @@ kbd {
 .model-tag.router {
   background: rgba(255, 92, 119, 0.16);
   color: var(--accent-berry);
+}
+[data-theme='frosted-cream-light'] .model-tag.inception {
+  color: #0369a1;
 }
 [data-theme='frosted-cream-light'] .model-tag.stealth,
 [data-theme='frosted-cream-light'] .model-tag.stealth-live {

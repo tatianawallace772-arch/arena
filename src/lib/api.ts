@@ -2,6 +2,7 @@ import type {
   FileTreeNode,
   FishStatusData,
   GitStatusData,
+  InceptionStatusData,
   SearchHit,
   SystemInfo,
   WorkspaceMode,
@@ -178,4 +179,8 @@ export async function clearFishCache(): Promise<void> {
 
 export async function fetchOpenRouterServerStatus(): Promise<{ configured: boolean; endpoint: string }> {
   return jsonFetch('/api/openrouter/status');
+}
+
+export async function fetchInceptionServerStatus(): Promise<InceptionStatusData> {
+  return jsonFetch<InceptionStatusData>('/api/inception/status');
 }

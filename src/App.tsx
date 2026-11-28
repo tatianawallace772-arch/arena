@@ -35,6 +35,7 @@ import {
   fetchFishStatus,
   fetchGitDiff,
   fetchGitStatus,
+  fetchInceptionServerStatus,
   fetchOpenRouterServerStatus,
   fetchSystemInfo,
   readWorkspaceFile,
@@ -45,8 +46,9 @@ import { novaVoiceEngine, type FishPlayResult } from './lib/fishAudio';
 import { detectLanguage, getRunCommandForFile } from './lib/languages';
 import {
   buildSystemPrompt,
-  DEFAULT_OPENROUTER_MODEL,
+  DEFAULT_AI_MODEL,
   IDE_AGENT_TOOLS,
+  isInceptionModelId,
   LEGACY_MODEL_MIGRATION,
   streamOpenRouterCompletion,
   type ORMessage,
@@ -60,6 +62,7 @@ import type {
   FishStatusData,
   GitStatusData,
   IdeSettings,
+  InceptionStatusData,
   NovaPose,
   OpenTab,
   SidebarTab,
@@ -75,11 +78,15 @@ const DEFAULT_SETTINGS: IdeSettings = {
   openRouterKey: '',
   openRouterBaseUrl: 'https://openrouter.ai/api/v1',
   openRouterRoute: 'auto',
-  selectedModel: DEFAULT_OPENROUTER_MODEL,
+  selectedModel: DEFAULT_AI_MODEL,
   agentMode: true,
   personaMode: 'nova',
   temperature: 0.35,
   maxTokens: 4096,
+
+  inceptionKey: '',
+  inceptionBaseUrl: 'https://api.inceptionlabs.ai/v1',
+  inceptionReasoningEffort: 'medium',
 
   fishApiKey: '',
   fishVoiceId: '805bcacfee884b78a1e70ce753346454',
@@ -106,6 +113,9 @@ function loadSettings(): IdeSettings {
     const merged: IdeSettings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
     if (merged.selectedModel && LEGACY_MODEL_MIGRATION[merged.selectedModel]) {
       merged.selectedModel = LEGACY_MODEL_MIGRATION[merged.selectedModel];
+    }
+    if (!merged.openRouterKey && merged.selectedModel === 'anthropic/claude-sonnet-5.5') {
+      merged.selectedModel = DEFAULT_AI_MODEL;
     }
     return merged;
   } catch {
@@ -178,6 +188,7 @@ export default function App() {
   const [sysInfo, setSysInfo] = useState<SystemInfo | null>(null);
   const [gitStatus, setGitStatus] = useState<GitStatusData | null>(null);
   const [fishStatus, setFishStatus] = useState<FishStatusData | null>(null);
+  const [inceptionStatus, setInceptionStatus] = useState<InceptionStatusData | null>(null);
   const [serverHasOrKey, setServerHasOrKey] = useState(false);
   const [termConnected, setTermConnected] = useState(false);
 
@@ -190,7 +201,9 @@ export default function App() {
 
   // Modals & Toasts
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'openrouter' | 'fish' | 'editor' | 'workspace'>('openrouter');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<
+    'inception' | 'openrouter' | 'fish' | 'editor' | 'workspace'
+  >('inception');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteMode, setPaletteMode] = useState<'files' | 'commands'>('files');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -325,6 +338,9 @@ export default function App() {
       fetchSystemInfo(settings.workspaceMode).then(setSysInfo).catch(() => undefined);
       fetchOpenRouterServerStatus()
         .then((s) => setServerHasOrKey(s.configured))
+        .catch(() => undefined);
+      fetchInceptionServerStatus()
+        .then(setInceptionStatus)
         .catch(() => undefined);
 
       // Auto-open starter files in sandbox mode
@@ -825,6 +841,9 @@ export default function App() {
           const turn = await streamOpenRouterCompletion({
             apiKey: settings.openRouterKey,
             baseUrl: settings.openRouterBaseUrl,
+            inceptionKey: settings.inceptionKey,
+            inceptionBaseUrl: settings.inceptionBaseUrl,
+            inceptionReasoningEffort: settings.inceptionReasoningEffort,
             route: settings.openRouterRoute,
             model: settings.selectedModel,
             messages: apiMessages,
@@ -926,10 +945,11 @@ export default function App() {
           updateAssistantMsg({ content: finalVisibleText || '(Stopped)' });
         } else {
           const message = err instanceof Error ? err.message : String(err);
+          const providerLabel = isInceptionModelId(settings.selectedModel) ? 'Inception Labs' : 'OpenRouter';
           setNovaPose('idle');
-          setNovaStatusLine('OpenRouter error — check API key in Settings');
+          setNovaStatusLine(`${providerLabel} error — check Settings`);
           updateAssistantMsg({ error: message, pose: 'idle' });
-          notify('error', 'OpenRouter request failed', message);
+          notify('error', `${providerLabel} request failed`, message);
         }
       } finally {
         setIsThinking(false);
@@ -986,6 +1006,8 @@ export default function App() {
       { id: 'nova', label: 'Toggle Gingerbread Starr Nova Panel', category: 'AI', run: () => setNovaOpen((v) => !v) },
       { id: 'voice-studio', label: 'Open Fish Audio Voice Studio', category: 'Voice', run: () => { setSidebarOpen(true); setSidebarTab('voice'); } },
       { id: 'voice-greet', label: 'Speak Nova Greeting (Fish Audio)', category: 'Voice', run: () => void speakText("Hey there! Gingerbread Starr Nova's AI IDE is live and ready to code!") },
+      { id: 'use-mercury3', label: 'Switch AI Model to Inception Mercury 3 (1,068 tok/s)', category: 'AI', run: () => updateSettings({ selectedModel: 'mercury-3' }) },
+      { id: 'settings-inc', label: 'Configure Inception Labs API (Mercury 3)', category: 'Settings', run: () => { setSettingsInitialTab('inception'); setSettingsOpen(true); } },
       { id: 'settings-or', label: 'Configure OpenRouter API Key', category: 'Settings', run: () => { setSettingsInitialTab('openrouter'); setSettingsOpen(true); } },
       { id: 'settings-fish', label: 'Configure Fish Audio Server', category: 'Settings', run: () => { setSettingsInitialTab('fish'); setSettingsOpen(true); } },
       { id: 'snow', label: 'Toggle Festive Starlight Snowfall', category: 'Theme', run: () => updateSettings({ snowfall: !settings.snowfall }) },
@@ -1307,6 +1329,7 @@ export default function App() {
                 audioLevel={audioLevel}
                 settings={settings}
                 serverHasOpenRouterKey={serverHasOrKey}
+                inceptionStatus={inceptionStatus}
                 activeFilePath={activePath}
                 hasSelection={selectedCode.trim().length > 2}
                 onSelectSession={setActiveSessionId}
@@ -1383,14 +1406,15 @@ export default function App() {
           <button
             className="status-item"
             onClick={() => {
-              setSettingsInitialTab('openrouter');
+              setSettingsInitialTab(isInceptionModelId(settings.selectedModel) ? 'inception' : 'openrouter');
               setSettingsOpen(true);
             }}
-            title="OpenRouter Model & Key"
+            title="AI Model & Provider Settings"
           >
             <Sparkles size={12} />
             <span>
-              OpenRouter: {settings.selectedModel.split('/').pop()} ({settings.agentMode ? 'Agent' : 'Chat'})
+              {isInceptionModelId(settings.selectedModel) ? 'Inception Labs' : 'OpenRouter'}:{' '}
+              {settings.selectedModel.split('/').pop()} ({settings.agentMode ? 'Agent' : 'Chat'})
             </span>
           </button>
 
@@ -1414,6 +1438,7 @@ export default function App() {
         initialTab={settingsInitialTab}
         settings={settings}
         fishStatus={fishStatus}
+        inceptionStatus={inceptionStatus}
         serverHasOpenRouterKey={serverHasOrKey}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={updateSettings}
