@@ -7,6 +7,9 @@ type SpeechRecognitionInstance = { lang: string; interimResults: boolean; onresu
 type SpeechWindow = Window & { SpeechRecognition?: new () => SpeechRecognitionInstance; webkitSpeechRecognition?: new () => SpeechRecognitionInstance };
 type Message = { role: 'user' | 'assistant'; content: string };
 type Model = { id: string; name: string; created: number; description?: string; context_length?: number; pricing?: { prompt: string; completion: string } };
+// Normalize common copy/paste wrappers without persisting credentials.
+const cleanApiKey = (value: string) => value.trim().replace(/^(?:Bearer\s+)/i, '').replace(/^(["'])(.*)\1$/, '$2').trim();
+const validHeaderKey = (value: string) => /^[\x21-\x7e]+$/.test(value);
 const fallbackModel: Model = { id: 'openrouter/auto', name: 'OpenRouter Auto', created: 0 };
 const category = (m: Model) => m.id.startsWith('stealth/') ? 'STEALTH' : m.id.startsWith('recursive/') ? 'RECURSIVE' : m.id.endsWith(':free') ? 'FREE' : 'LATEST';
 const shortContext = (n?: number) => n ? `${Math.round(n / 1000)}K context` : 'OpenRouter model';
@@ -45,7 +48,7 @@ function App() {
   const [fishKey, setFishKey] = useState('');
   const [voiceId, setVoiceId] = useState('805bcacfee884b78a1e70ce753346454');
   const [autoSpeak, setAutoSpeak] = useState(false);
-  const [speechProvider, setSpeechProvider] = useState<'browser' | 'fish'>('browser');
+  const [speechProvider, setSpeechProvider] = useState<'browser' | 'fish'>('fish');
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
   const speechRequest = useRef<AbortController | null>(null);
   const speechGeneration = useRef(0);
@@ -79,12 +82,13 @@ function App() {
       utterance.onerror = event => { if (generation === speechGeneration.current && mountedRef.current) { setSpeakingIndex(null); if (event.error !== 'canceled' && event.error !== 'interrupted') setError('Browser text-to-speech failed. Try Fish Audio in settings.'); } };
       setSpeakingIndex(index); window.speechSynthesis.speak(utterance); return;
     }
-    if (!fishKey.trim()) { setError('Add your Fish Audio API key in settings to hear Nova.'); setSettings(true); return; }
+    const key = cleanApiKey(fishKey);
+    if (!key || !validHeaderKey(key) || key.startsWith('sk-or-')) { setError('Enter a valid Fish Audio API key in settings (not an OpenRouter key).'); setSettings(true); return; }
     if (!voiceId.trim()) { setError('Add a Fish Audio voice ID in settings.'); setSettings(true); return; }
     setSpeakingIndex(index);
     const controller = new AbortController(); speechRequest.current = controller;
     try {
-      const response = await fetch('https://api.fish.audio/v1/tts', { method: 'POST', signal: controller.signal, headers: { Authorization: `Bearer ${fishKey.trim()}`, 'Content-Type': 'application/json', model: 's2.1-pro-free' }, body: JSON.stringify({ text, reference_id: voiceId.trim(), format: 'mp3' }) });
+      const response = await fetch('https://api.fish.audio/v1/tts', { method: 'POST', signal: controller.signal, headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', model: 's2.1-pro-free' }, body: JSON.stringify({ text, reference_id: voiceId.trim(), format: 'mp3' }) });
       if (!response.ok) throw new Error(`Fish Audio could not generate speech (${response.status}). Check your key, voice access, and free-tier limits.`);
       const blob = await response.blob();
       if (generation !== speechGeneration.current || !mountedRef.current) return;
@@ -107,7 +111,8 @@ function App() {
     }
     setError('');
     if (inputProvider === 'fish') {
-      if (!fishKey.trim()) { setError('Add a Fish Audio API key in settings to use Fish transcription.'); setSettings(true); return; }
+      const key = cleanApiKey(fishKey);
+      if (!key || !validHeaderKey(key) || key.startsWith('sk-or-')) { setError('Enter a valid Fish Audio API key in settings (not an OpenRouter key).'); setSettings(true); return; }
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') { setError('Recording is unavailable here. Open this app in a secure browser tab or choose browser speech in settings.'); return; }
       let stream: MediaStream | null = null;
       try {
@@ -127,7 +132,7 @@ function App() {
           try {
             const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
             const form = new FormData(); form.append('audio', blob, recorder.mimeType.includes('mp4') ? 'recording.mp4' : recorder.mimeType.includes('ogg') ? 'recording.ogg' : 'recording.webm');
-            const response = await fetch('https://api.fish.audio/v1/asr', { method: 'POST', headers: { Authorization: `Bearer ${fishKey.trim()}`, model: 'transcribe-1' }, body: form });
+            const response = await fetch('https://api.fish.audio/v1/asr', { method: 'POST', headers: { Authorization: `Bearer ${key}`, model: 'transcribe-1' }, body: form });
             if (!response.ok) throw new Error(`Fish transcription failed (${response.status}). Check your key, account access, and billing.`);
             const data = await response.json();
             if (!data.text?.trim()) throw new Error('No speech was detected. Try recording again.');
@@ -172,13 +177,14 @@ function App() {
   const [systemPrompt, setSystemPrompt] = useState('You are Nova, a friendly and helpful AI assistant.');
   const send = async (text = input) => {
     if (!text.trim() || loading) return;
-    if (!apiKey.trim()) { setError('Add your OpenRouter API key in settings to start chatting.'); setSettings(true); return; }
+    const key = cleanApiKey(apiKey);
+    if (!key || !validHeaderKey(key) || !key.startsWith('sk-or-')) { setError('Chat requires an OpenRouter API key starting with sk-or-. A Fish Audio key is only for voice; enter each key in its matching settings field.'); setSettings(true); return; }
     const next: Message[] = [...messages, { role: 'user', content: text.trim() }];
     setMessages(next); setInput(''); setError(''); setLoading(true);
     try {
-      const response = await fetch('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', headers: { Authorization: `Bearer ${apiKey.trim()}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: model.id, messages: [{ role: 'system', content: systemPrompt }, ...next], temperature: Number(temperature) }) });
+      const response = await fetch('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: model.id, messages: [{ role: 'system', content: systemPrompt }, ...next], temperature: Number(temperature) }) });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error?.message || 'Something went wrong. Please try again.');
+      if (!response.ok) throw new Error(response.status === 401 ? 'OpenRouter rejected the chat API key. Check that it is an active OpenRouter key (sk-or-) in Playground settings; Fish Audio keys are separate.' : data.error?.message || 'Something went wrong. Please try again.');
       const reply = data.choices?.[0]?.message?.content || 'No response was returned.';
       setMessages([...next, { role: 'assistant', content: reply }]);
       if (autoSpeak) void speak(reply, next.length);
@@ -211,7 +217,7 @@ function App() {
       </div>
     </main>
     {browserOpen && <div className="modal-backdrop" onClick={() => setBrowserOpen(false)}><div className="modal model-browser" onClick={e => e.stopPropagation()}><div className="modal-header"><div><span className="eyebrow">LIVE FROM OPENROUTER</span><h2>Explore models</h2></div><button className="icon-button" onClick={() => setBrowserOpen(false)} aria-label="Close model browser"><X size={20}/></button></div><p>Discover the latest available models, including stealth previews and Recursive. Availability and pricing can change.</p><input className="model-search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search models or providers..." aria-label="Search models"/><div className="model-filters">{['All', 'Stealth', 'Recursive', 'Free'].map(f => <button key={f} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>{f}</button>)}</div><div className="browser-summary">{catalogState === 'ready' ? `${filteredModels.length} models · newest first` : catalogState === 'loading' ? 'Loading the live catalog…' : 'Could not load the OpenRouter catalog.'}{catalogState === 'error' && <button onClick={() => setCatalogAttempt(n => n + 1)}>Retry</button>}</div><div className="browser-list">{catalogState === 'ready' && filteredModels.length === 0 && <p className="catalog-message">No matching models are currently listed. Stealth previews may be temporary.</p>}{filteredModels.map(m => <button key={m.id} className="browser-model" onClick={() => selectModel(m)}><span><strong>{m.name}</strong><small>{m.id} · {shortContext(m.context_length)}</small></span><em>{category(m)}</em>{model.id === m.id && <Check size={15}/>}</button>)}</div></div></div>}
-    {settings && <div className="modal-backdrop" onClick={() => setSettings(false)}><div className="modal" onClick={e => e.stopPropagation()}><div className="modal-header"><div><span className="eyebrow">MAKE IT YOURS</span><h2>Playground settings</h2></div><button className="icon-button" onClick={() => setSettings(false)} aria-label="Close settings"><X size={20}/></button></div><p>Connect OpenRouter to chat with your favorite models. Your key stays in this browser session and is sent directly to OpenRouter.</p><label>OpenRouter API key<input type="password" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder="sk-or-v1-..." autoComplete="off"/></label><a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">Get an OpenRouter key <ExternalLink size={13}/></a><div className="voice-settings"><div className="voice-title"><Volume2 size={16}/><div><strong>Nova's voice</strong><small>Fish Audio · s2.1-pro-free</small></div></div><label>Text-to-speech voice<select value={speechProvider} onChange={e => { stopSpeech(); setSpeechProvider(e.target.value as 'browser' | 'fish'); }}><option value="browser">Browser voice (no API key)</option><option value="fish">Fish Audio voice</option></select></label><label>Fish Audio API key<input type="password" value={fishKey} onChange={e => setFishKey(e.target.value)} placeholder="Enter your Fish Audio key" autoComplete="off"/></label><label>Voice reference ID<input value={voiceId} onChange={e => setVoiceId(e.target.value)} placeholder="Fish Audio voice ID"/></label><label>Microphone transcription<select value={inputProvider} onChange={e => setInputProvider(e.target.value as 'browser' | 'fish')} disabled={listening || transcribing}><option value="browser">Browser speech recognition</option><option value="fish">Fish Audio transcription</option></select></label><label className="voice-toggle"><input type="checkbox" checked={autoSpeak} onChange={e => setAutoSpeak(e.target.checked)}/> Read new replies aloud</label><p>Keys stay in memory for this session. Browser voice uses your device's available voice. Fish Audio reads replies using your selected voice ID. Browser speech input uses your browser's speech service. Fish transcription sends recorded audio to Fish Audio and may incur separate charges; tap the microphone again to stop recording. Fish TTS free-tier limits and voice access apply.</p></div><label>System prompt<textarea value={systemPrompt} onChange={e => setSystemPrompt(e.target.value)} rows={3}/></label><label>Temperature <span>{temperature}</span><input type="range" min="0" max="2" step="0.1" value={temperature} onChange={e => setTemperature(e.target.value)}/></label><div className="opencode-note"><Terminal size={17}/><div><strong>OpenCode console</strong><p>Use OpenCode separately for coding workflows. This playground connects to OpenRouter for chat.</p></div></div><button className="done" onClick={() => setSettings(false)}>Done <Check size={16}/></button></div></div>}
+    {settings && <div className="modal-backdrop" onClick={() => setSettings(false)}><div className="modal" onClick={e => e.stopPropagation()}><div className="modal-header"><div><span className="eyebrow">MAKE IT YOURS</span><h2>Playground settings</h2></div><button className="icon-button" onClick={() => setSettings(false)} aria-label="Close settings"><X size={20}/></button></div><p>Connect OpenRouter to chat with your favorite models. Your key stays in this browser session and is sent directly to OpenRouter.</p><label>OpenRouter API key<input type="password" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder="sk-or-v1-... (separate from Fish Audio)" autoComplete="off"/></label><a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">Get an OpenRouter key <ExternalLink size={13}/></a><div className="voice-settings"><div className="voice-title"><Volume2 size={16}/><div><strong>Nova's voice</strong><small>Fish Audio · s2.1-pro-free</small></div></div><label>Text-to-speech voice<select value={speechProvider} onChange={e => { stopSpeech(); setSpeechProvider(e.target.value as 'browser' | 'fish'); }}><option value="browser">Browser voice (no API key)</option><option value="fish">Fish Audio voice</option></select></label><label>Fish Audio API key<input type="password" value={fishKey} onChange={e => setFishKey(e.target.value)} placeholder="Enter your Fish Audio key (for voice only)" autoComplete="off"/></label><label>Voice reference ID<input value={voiceId} onChange={e => setVoiceId(e.target.value)} placeholder="Fish Audio voice ID"/></label><label>Microphone transcription<select value={inputProvider} onChange={e => setInputProvider(e.target.value as 'browser' | 'fish')} disabled={listening || transcribing}><option value="browser">Browser speech recognition</option><option value="fish">Fish Audio transcription</option></select></label><label className="voice-toggle"><input type="checkbox" checked={autoSpeak} onChange={e => setAutoSpeak(e.target.checked)}/> Read new replies aloud</label><p>Keys stay in memory for this session. Browser voice uses your device's available voice. Fish Audio reads replies using your selected voice ID. Browser speech input uses your browser's speech service. Fish transcription sends recorded audio to Fish Audio and may incur separate charges; tap the microphone again to stop recording. Fish TTS free-tier limits and voice access apply.</p></div><label>System prompt<textarea value={systemPrompt} onChange={e => setSystemPrompt(e.target.value)} rows={3}/></label><label>Temperature <span>{temperature}</span><input type="range" min="0" max="2" step="0.1" value={temperature} onChange={e => setTemperature(e.target.value)}/></label><div className="opencode-note"><Terminal size={17}/><div><strong>OpenCode console</strong><p>Use OpenCode separately for coding workflows. This playground connects to OpenRouter for chat.</p></div></div><button className="done" onClick={() => setSettings(false)}>Done <Check size={16}/></button></div></div>}
   </div>;
 }
 export default App;
