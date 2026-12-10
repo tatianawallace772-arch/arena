@@ -26,7 +26,7 @@ export async function relayFish(req, res, operation) {
     }
     const upstream = await fetch(`https://api.fish.audio/v1/${operation}`, {
       method: 'POST',
-      headers: { authorization, 'content-type': contentType, model: operation === 'tts' ? 's2.1-pro-free' : 'transcribe-1' },
+      headers: { authorization, 'content-type': contentType, model: operation === 'tts' ? 's3-pro-free' : 'transcribe-1' },
       body: Buffer.concat(chunks),
       signal: AbortSignal.timeout(55000),
       redirect: 'error',

@@ -13,4 +13,4 @@ In another terminal, connect Vite to it (the browser still uses relative `/api/f
 FISH_PROXY_TARGET=http://127.0.0.1:8787 npm run dev
 ```
 
-Without `FISH_PROXY_TARGET`, Vite proxies directly to Fish Audio. The standalone server accepts only POST requests to `/api/fish/tts` and `/api/fish/asr`, forwarding the caller's Fish Audio bearer token without storing it. Recording uploads are limited to 4 MB. Speech synthesis uses `s2.1-pro-free`; transcription uses `transcribe-1` and may incur separate charges.
+Without `FISH_PROXY_TARGET`, Vite proxies directly to Fish Audio. The standalone server accepts only POST requests to `/api/fish/tts` and `/api/fish/asr`, forwarding the caller's Fish Audio bearer token without storing it. Recording uploads are limited to 4 MB. Speech synthesis uses `s3-pro-free`; transcription uses `transcribe-1` and may incur separate charges.
