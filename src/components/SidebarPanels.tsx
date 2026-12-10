@@ -686,10 +686,12 @@ export const SidebarPanels: React.FC<SidebarPanelsProps> = ({
                 value={settings.fishModel}
                 onChange={(e) => onUpdateSettings({ fishModel: e.target.value })}
               >
-                <option value="s2.1-pro-free">s2.1-pro-free (Free Tier Default)</option>
-                <option value="s2-pro">s2-pro (Auto-fallback to free on 402)</option>
-                <option value="s1">s1 (Expressive)</option>
-                <option value="speech-1.6">speech-1.6 (Classic)</option>
+                <option value="s3-pro-free">s3-pro-free (S3 Pro Free Default)</option>
+                <option value="s3-pro">s3-pro (Auto-fallback to free on 402)</option>
+                <option value="drama-3">drama-3 (Expressive Scoped Tags)</option>
+                <option value="s2.1-pro">s2.1-pro</option>
+                <option value="s2-pro">s2-pro</option>
+                <option value="s1">s1 (Legacy)</option>
               </select>
             </label>
 

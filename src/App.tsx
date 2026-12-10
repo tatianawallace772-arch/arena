@@ -102,7 +102,7 @@ const DEFAULT_SETTINGS: IdeSettings = {
 
   fishApiKey: '',
   fishVoiceId: '805bcacfee884b78a1e70ce753346454',
-  fishModel: 's2.1-pro-free',
+  fishModel: 's3-pro-free',
   fishSpeed: 1.02,
   fishTemperature: 0.72,
   fishVolume: 0,
@@ -131,6 +131,9 @@ function loadSettings(): IdeSettings {
     }
     if (!Array.isArray(merged.customProviders)) {
       merged.customProviders = [];
+    }
+    if (merged.fishModel === 's2.1-pro-free' || merged.fishModel === 'speech-1.6') {
+      merged.fishModel = 's3-pro-free';
     }
     return merged;
   } catch {
@@ -560,7 +563,7 @@ export default function App() {
         const result = await novaVoiceEngine.synthesizeAndPlay({
           text,
           voiceId: settings.fishVoiceId || '805bcacfee884b78a1e70ce753346454',
-          model: settings.fishModel || 's2.1-pro-free',
+          model: settings.fishModel || 's3-pro-free',
           speed: settings.fishSpeed,
           temperature: settings.fishTemperature,
           volume: settings.fishVolume,

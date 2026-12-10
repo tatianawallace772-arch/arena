@@ -1050,8 +1050,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <h3>Fish Audio TTS Server</h3>
                 <p className="settings-hint">
                   Backed by our Express Fish Audio proxy (<code>POST /api/fish/tts</code> →{' '}
-                  <code>https://api.fish.audio/v1/tts</code>) with automatic LRU audio caching and automatic
-                  <code>s2.1-pro-free</code> fallback on 402 responses.
+                  <code>https://api.fish.audio/v1/tts</code>) with automatic LRU audio caching and automatic{' '}
+                  <code>s3-pro-free</code> fallback on 402 responses.
                 </p>
 
                 <div className="server-badge-card">
@@ -1098,10 +1098,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       value={settings.fishModel}
                       onChange={(e) => onUpdateSettings({ fishModel: e.target.value })}
                     >
-                      <option value="s2.1-pro-free">s2.1-pro-free (Free Default)</option>
+                      <option value="s3-pro-free">s3-pro-free (S3 Pro Free Default)</option>
+                      <option value="s3-pro">s3-pro (S3 Pro · #1 Pronunciation)</option>
+                      <option value="drama-3">drama-3 (Drama 3 · Scoped Tags)</option>
+                      <option value="s2.1-pro">s2.1-pro</option>
                       <option value="s2-pro">s2-pro</option>
-                      <option value="s1">s1</option>
-                      <option value="speech-1.6">speech-1.6</option>
+                      <option value="s1">s1 (Legacy)</option>
                     </select>
                   </label>
                 </div>

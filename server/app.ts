@@ -26,7 +26,10 @@ if (!IS_VERCEL) {
 
 export const DEFAULT_FISH_VOICE_ID =
   process.env.FISH_AUDIO_VOICE_ID || '805bcacfee884b78a1e70ce753346454';
-export const DEFAULT_FISH_MODEL = process.env.FISH_AUDIO_MODEL || 's2.1-pro-free';
+export const DEFAULT_FISH_MODEL =
+  process.env.FISH_AUDIO_MODEL === 's2.1-pro-free'
+    ? 's3-pro-free'
+    : process.env.FISH_AUDIO_MODEL || 's3-pro-free';
 export const DEFAULT_INCEPTION_BASE_URL = (
   process.env.INCEPTION_BASE_URL || 'https://api.inceptionlabs.ai/v1'
 ).replace(/\/+$/, '');
@@ -675,7 +678,7 @@ app.get('/api/fish/status', (_req: Request, res: Response) => {
     defaultVoiceId: DEFAULT_FISH_VOICE_ID,
     defaultModel: DEFAULT_FISH_MODEL,
     endpoint: 'https://api.fish.audio/v1/tts',
-    availableModels: ['s2.1-pro-free', 's2-pro', 's1', 'speech-1.6'],
+    availableModels: ['s3-pro-free', 's3-pro', 'drama-3', 's2.1-pro', 's2-pro', 's1'],
     cacheEntries: fishCache.size,
     stats: fishStats,
   });
@@ -697,7 +700,7 @@ async function callFishUpstream(params: {
   topP: number;
   format: string;
 }): Promise<globalThis.Response> {
-  const body = {
+  const body: Record<string, unknown> = {
     text: params.text,
     reference_id: params.voiceId,
     format: params.format,
@@ -708,8 +711,11 @@ async function callFishUpstream(params: {
       volume: params.volume,
     },
     normalize: true,
-    latency: 'balanced',
   };
+  // Fish Audio docs: omit latency for s3-pro-free (latency: "low" is unavailable on the free tier)
+  if (params.model !== 's3-pro-free') {
+    body.latency = 'balanced';
+  }
 
   return fetch('https://api.fish.audio/v1/tts', {
     method: 'POST',
@@ -744,6 +750,9 @@ app.post('/api/fish/tts', async (req: Request, res: Response) => {
 
   const voiceId = String(req.body?.voiceId || DEFAULT_FISH_VOICE_ID).trim();
   let model = String(req.body?.model || DEFAULT_FISH_MODEL).trim();
+  if (model === 's2.1-pro-free') {
+    model = 's3-pro-free';
+  }
   const speed = Math.min(2.0, Math.max(0.5, Number(req.body?.speed ?? 1.0)));
   const volume = Math.min(10, Math.max(-10, Number(req.body?.volume ?? 0)));
   const temperature = Math.min(1.0, Math.max(0.1, Number(req.body?.temperature ?? 0.7)));
@@ -779,8 +788,8 @@ app.post('/api/fish/tts', async (req: Request, res: Response) => {
       format,
     });
 
-    if (upstream.status === 402 && model !== 's2.1-pro-free') {
-      model = 's2.1-pro-free';
+    if (upstream.status === 402 && model !== 's3-pro-free') {
+      model = 's3-pro-free';
       upstream = await callFishUpstream({
         apiKey,
         text,

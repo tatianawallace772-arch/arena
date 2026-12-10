@@ -237,7 +237,7 @@ class NovaVoiceEngine {
           headers: {
             Authorization: `Bearer ${opts.apiKeyOverride.trim()}`,
             'Content-Type': 'application/json',
-            model: opts.model || 's2.1-pro-free',
+            model: opts.model || 's3-pro-free',
           },
           body: JSON.stringify({
             text: opts.text.slice(0, 1400),

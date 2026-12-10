@@ -19,7 +19,7 @@ A full-stack, festive-crafted AI Code IDE powered by **Inception Labs (Mercury 3
   - Real streaming SSE responses, reasoning/thinking token disclosure, and multi-step **Agent Mode** tool calling (`list_files`, `read_file`, `write_file`, `edit_file`, `delete_file`, `search_files`, `run_terminal_command`).
   - Context chips (`@active-file`, `@selection`, `@terminal`, `@files`), inline code-selection AI toolbar (Explain / Refactor / Fix / Speak), and one-click Insert / Apply / Run on every code block.
 - **Working Fish Audio TTS Server (`/api/fish/tts`)**:
-  - Dedicated Express backend proxy (and Vercel-ready serverless route `api/fish/tts.ts`) calling `https://api.fish.audio/v1/tts` with `Authorization: Bearer $FISH_AUDIO_API_KEY`, `model` header (`s2.1-pro-free` default + automatic 402 fallback), and Voice Reference ID (`805bcacfee884b78a1e70ce753346454`).
+  - Dedicated Express backend proxy (and Vercel-ready serverless route) calling `https://api.fish.audio/v1/tts` with `Authorization: Bearer $FISH_AUDIO_API_KEY`, `model` header (`s3-pro-free` default + automatic 402 fallback, supporting `s3-pro`, `drama-3`, `s2.1-pro`, `s2-pro`, `s1`), and Voice Reference ID (`805bcacfee884b78a1e70ce753346454`).
   - Includes an in-memory LRU audio cache, real-time Web Audio frequency equalizer around Nova's portrait and inside the **Voice Studio** drawer, downloadable MP3 clips, and graceful Web Speech fallback when running in network-restricted sandboxes.
 - **Working Interactive Linux Terminal (`/ws/terminal`)**:
   - Genuine Linux pseudo-terminal (`bash` over Python 3 stdlib `pty` + `termios` + `TIOCSWINSZ`) streamed over WebSocket to `xterm.js` with multi-tab shells, live resizing, ANSI colors, quick commands, and one-click **"Ask Nova"** terminal debugging.
